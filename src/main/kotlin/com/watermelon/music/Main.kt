@@ -1,245 +1,169 @@
 package com.watermelon.music
 
-import androidx.compose.desktop.ui.tooling.preview.Preview
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.MaterialTheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.application
 import androidx.compose.ui.window.WindowPlacement
-import com.watermelon.music.navigation.NavController
-import com.watermelon.music.navigation.Screen
-import com.watermelon.music.ui.auth.*
-import com.watermelon.music.ui.components.Sidebar
-import com.watermelon.music.ui.components.CustomTitleBar
-import com.watermelon.music.ui.home.HomeScreen
-import com.watermelon.music.ui.player.BottomPlayer
-import com.watermelon.music.ui.player.PlayerViewModel
-import com.watermelon.music.ui.premium.PremiumScreen
-import com.watermelon.music.ui.profile.ProfileScreen
-import com.watermelon.music.ui.library.LibraryScreen
-import com.watermelon.music.ui.radio.RadioScreen
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.res.painterResource
+import com.watermelon.music.data.AuthRepository
+import com.watermelon.music.data.UpdateState
+import com.watermelon.music.data.Updater
+import com.watermelon.music.data.audio.YtDlp
+import com.watermelon.music.data.listening.ListeningTracker
+import com.watermelon.music.navigation.NavController
+import com.watermelon.music.navigation.Screen
+import com.watermelon.music.ui.artist.ArtistScreen
+import com.watermelon.music.ui.auth.*
+import com.watermelon.music.ui.components.*
+import com.watermelon.music.ui.home.HomeScreen
+import com.watermelon.music.ui.home.HomeViewModel
+import com.watermelon.music.ui.leaderboard.LeaderboardScreen
+import com.watermelon.music.ui.library.*
+import com.watermelon.music.ui.listening.ListeningStatsScreen
+import com.watermelon.music.ui.listening.RecapScreen
+import com.watermelon.music.ui.player.BottomPlayer
+import com.watermelon.music.ui.player.FullScreenPlayerScreen
+import com.watermelon.music.ui.player.PlayerViewModel
+import com.watermelon.music.ui.premium.PremiumScreen
+import com.watermelon.music.ui.profile.ProfileScreen
+import com.watermelon.music.ui.radio.RadioScreen
+import com.watermelon.music.ui.search.SearchScreen
+import com.watermelon.music.ui.settings.SettingsScreen
+import kotlinx.coroutines.launch
 
 @Composable
-@Preview
 fun App(
-    playerViewModel: PlayerViewModel, 
-    authViewModel: AuthViewModel,
-    navController: NavController, 
-    searchQuery: String = "",
-    isRightPanelVisible: Boolean, 
-    onToggleRightPanel: () -> Unit
+    player: PlayerViewModel, auth: AuthViewModel, home: HomeViewModel, nav: NavController,
+    searchQuery: String, onSearchQuery: (String) -> Unit, onQuit: () -> Unit
 ) {
-    var isFullScreenMode by remember { mutableStateOf(false) }
+    var fullScreen by remember { mutableStateOf(false) }
+    var queueOpen by remember { mutableStateOf(false) }
+    val playing by player.currentSong.collectAsState()
+    LaunchedEffect(playing != null) { if (playing != null) queueOpen = true }
+    LaunchedEffect(nav.currentScreen) { fullScreen = false }
 
     MaterialTheme {
-        Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0F0F0F))) {
-            // Main content area with Sidebar
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (isFullScreenMode) {
-                    com.watermelon.music.ui.player.FullScreenPlayerScreen(playerViewModel)
-                } else {
-                    val isAuthScreen = navController.currentScreen is Screen.Splash || 
-                                       navController.currentScreen is Screen.Login ||
-                                       navController.currentScreen is Screen.Register ||
-                                       navController.currentScreen is Screen.ForgotPassword ||
-                                       navController.currentScreen is Screen.EmailVerification
-
-                    // Only show Sidebar if not on an auth screen
-                    if (!isAuthScreen) {
-                        Sidebar(navController)
-                    }
-
-                    // Dynamic Screen Content
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (navController.currentScreen) {
-                        is Screen.Splash -> {
-                            // Splash UI
-                        }
-                        is Screen.Login -> {
-                            LoginScreen(
-                                onNavigateToRegister = { navController.navigate(Screen.Register) },
-                                onNavigateToForgotPassword = { navController.navigate(Screen.ForgotPassword) },
-                                onAuthSuccess = { navController.navigate(Screen.Home) },
-                                viewModel = authViewModel
-                            )
-                        }
-                        is Screen.Register -> {
-                            RegisterScreen(
-                                onNavigateToLogin = { navController.navigate(Screen.Login) },
-                                onAuthSuccess = { navController.navigate(Screen.EmailVerification) },
-                                viewModel = authViewModel
-                            )
-                        }
-                        is Screen.ForgotPassword -> {
-                            ForgotPasswordScreen(
-                                onNavigateToLogin = { navController.navigate(Screen.Login) },
-                                viewModel = authViewModel
-                            )
-                        }
-                        is Screen.EmailVerification -> {
-                            EmailVerificationScreen(
-                                onVerified = { navController.navigate(Screen.Home) },
-                                onBackToLogin = { navController.navigate(Screen.Login) },
-                                viewModel = authViewModel
-                            )
-                        }
-                        is Screen.Home -> {
-                            HomeScreen(playerViewModel)
-                        }
-                        is Screen.Search -> {
-                            com.watermelon.music.ui.search.SearchScreen(playerViewModel, searchQuery)
-                        }
-                        is Screen.Profile -> {
-                            ProfileScreen(navController)
-                        }
-                        is Screen.Library -> {
-                            LibraryScreen(playerViewModel)
-                        }
-                        is Screen.Radio -> {
-                            RadioScreen(playerViewModel)
-                        }
-                        is Screen.Premium -> {
-                            PremiumScreen(navController)
-                        }
-                        is Screen.Stats -> com.watermelon.music.ui.listening.ListeningStatsScreen(
-                            onOpenRecap = { navController.navigate(Screen.Recap) }
-                        )
-                        is Screen.Recap -> com.watermelon.music.ui.listening.RecapScreen(onClose = { navController.popBackStack() })
-                    }
-                    }
-                } // Closes else
-                
-                // Right Panel (Context Panel)
-                val isAuthScreenForRightPanel = navController.currentScreen is Screen.Splash || 
-                                                navController.currentScreen is Screen.Login ||
-                                                navController.currentScreen is Screen.Register ||
-                                                navController.currentScreen is Screen.ForgotPassword ||
-                                                navController.currentScreen is Screen.EmailVerification
-                if (!isFullScreenMode && isRightPanelVisible && !isAuthScreenForRightPanel) {
-                    com.watermelon.music.ui.components.RightPanel(
-                        playerViewModel = playerViewModel, 
-                        onClose = onToggleRightPanel,
-                        onLyricsClick = { isFullScreenMode = true }
-                    )
+        Box(Modifier.fillMaxSize().background(Colors.background)) {
+            if (home.maintenance && !nav.currentScreen.isAuth) {
+                EmptyNote(Icons.Default.Build, "Watermelon is being worked on", "We'll be back soon.", Modifier.align(Alignment.Center)) {
+                    ActionButton("Try again") { home.checkNews() }
                 }
-            } // Closes Row
-
-            // Bottom Player (always visible if not in Splash/Login/Auth)
-            val isAuthScreenForPlayer = navController.currentScreen is Screen.Splash || 
-                                        navController.currentScreen is Screen.Login ||
-                                        navController.currentScreen is Screen.Register ||
-                                        navController.currentScreen is Screen.ForgotPassword ||
-                                        navController.currentScreen is Screen.EmailVerification
-            if (!isAuthScreenForPlayer) {
-                BottomPlayer(playerViewModel, onFullScreenToggle = { isFullScreenMode = !isFullScreenMode })
+                return@Box
             }
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    if (fullScreen) FullScreenPlayerScreen(player) { fullScreen = false }
+                    else {
+                        if (!nav.currentScreen.isAuth) Sidebar(nav)
+                        Box(Modifier.weight(1f).fillMaxHeight()) { Content(player, auth, home, nav, searchQuery, onSearchQuery, onQuit) }
+                        if (queueOpen && playing != null && !nav.currentScreen.isAuth) RightPanel(player) { queueOpen = false }
+                    }
+                }
+                if (!nav.currentScreen.isAuth) BottomPlayer(
+                    player, queueOpen && !fullScreen, onQueue = { if (fullScreen) { fullScreen = false; queueOpen = true } else queueOpen = !queueOpen },
+                    onFullScreen = { fullScreen = !fullScreen }, onArtist = { nav.navigate(Screen.Artist(it.artist)) }
+                )
+            }
+            AppOverlays(player, nav)
         }
     }
 }
 
+@Composable
+private fun Content(
+    player: PlayerViewModel, auth: AuthViewModel, home: HomeViewModel, nav: NavController,
+    searchQuery: String, onSearchQuery: (String) -> Unit, onQuit: () -> Unit
+) {
+    when (val screen = nav.currentScreen) {
+        is Screen.Splash -> Box(Modifier.fillMaxSize(), Alignment.Center) { Image(painterResource("watermelon_icon.png"), "Watermelon", Modifier.size(120.dp)) }
+        is Screen.Login -> LoginScreen(
+            onNavigateToRegister = { nav.navigate(Screen.Register) }, onNavigateToForgotPassword = { nav.navigate(Screen.ForgotPassword) },
+            onAuthSuccess = { nav.navigate(Screen.Home) }, viewModel = auth
+        )
+        is Screen.Register -> RegisterScreen(
+            onNavigateToLogin = { nav.navigate(Screen.Login) }, onAuthSuccess = { nav.navigate(Screen.EmailVerification) }, viewModel = auth
+        )
+        is Screen.ForgotPassword -> ForgotPasswordScreen(onNavigateToLogin = { nav.navigate(Screen.Login) }, viewModel = auth)
+        is Screen.EmailVerification -> EmailVerificationScreen(
+            onVerified = { nav.navigate(Screen.Home) }, onBackToLogin = { nav.navigate(Screen.Login) }, viewModel = auth
+        )
+        is Screen.Home -> HomeScreen(home, player, nav)
+        is Screen.Search -> SearchScreen(player, nav, searchQuery, onSearchQuery)
+        is Screen.Profile -> ProfileScreen(nav)
+        is Screen.Library -> LibraryScreen(player, nav)
+        is Screen.LikedSongs -> LikedSongsScreen(player)
+        is Screen.Downloads -> DownloadsScreen(player)
+        is Screen.Playlist -> PlaylistScreen(screen.id, player, nav)
+        is Screen.Artist -> ArtistScreen(screen, player)
+        is Screen.Leaderboard -> LeaderboardScreen()
+        is Screen.Radio -> RadioScreen(player)
+        is Screen.Premium -> PremiumScreen()
+        is Screen.Settings -> SettingsScreen(player, nav, onQuit)
+        is Screen.Stats -> ListeningStatsScreen(onOpenRecap = { nav.navigate(Screen.Recap) })
+        is Screen.Recap -> RecapScreen(onClose = { nav.popBackStack() })
+    }
+}
+
+/** Space plays and pauses, up and down change the volume, Ctrl with left and right changes song. */
+private fun playerKey(event: KeyEvent, player: PlayerViewModel, nav: NavController): Boolean {
+    // While someone is typing, these keys belong to the text.
+    if (event.type != KeyEventType.KeyDown || AppUi.typing || nav.currentScreen.isAuth) return false
+    when (event.key) {
+        Key.Spacebar -> player.togglePlayPause()
+        Key.DirectionUp -> player.setVolume(player.volume.value + 0.1f)
+        Key.DirectionDown -> player.setVolume(player.volume.value - 0.1f)
+        Key.DirectionRight -> if (event.isCtrlPressed) player.playNext() else return false
+        Key.DirectionLeft -> if (event.isCtrlPressed) player.playPrevious() else return false
+        else -> return false
+    }
+    return true
+}
+
 fun main() = application {
     setSingletonImageLoaderFactory { context ->
-        ImageLoader.Builder(context)
-            .components {
-                add(OkHttpNetworkFetcherFactory())
-            }
-            .build()
+        ImageLoader.Builder(context).components { add(OkHttpNetworkFetcherFactory()) }.build()
     }
-    
-    val playerViewModel = remember { PlayerViewModel() }
-    val authViewModel = remember { AuthViewModel() }
-    val windowState = androidx.compose.ui.window.rememberWindowState(placement = WindowPlacement.Maximized)
+    val player = remember { PlayerViewModel() }
+    val auth = remember { AuthViewModel() }
+    val home = remember { HomeViewModel() }
+    val nav = remember { NavController(Screen.Splash) }
+    val windowState = rememberWindowState(placement = WindowPlacement.Maximized)
 
     Window(
-        onCloseRequest = ::exitApplication,
-        state = windowState,
-        title = "Watermelon",
-        icon = painterResource("watermelon_icon.png"),
-        undecorated = true,
-        onPreviewKeyEvent = { event ->
-            if (event.type == KeyEventType.KeyDown) {
-                when (event.key) {
-                    Key.Spacebar -> {
-                        playerViewModel.togglePlayPause()
-                        true
-                    }
-                    Key.DirectionUp -> {
-                        playerViewModel.setVolume(playerViewModel.volume.value + 0.1f)
-                        true
-                    }
-                    Key.DirectionDown -> {
-                        playerViewModel.setVolume(playerViewModel.volume.value - 0.1f)
-                        true
-                    }
-                    else -> false
-                }
-            } else {
-                false
-            }
-        }
+        onCloseRequest = ::exitApplication, state = windowState, title = "Watermelon", icon = painterResource("watermelon_icon.png"),
+        undecorated = true, onPreviewKeyEvent = { playerKey(it, player, nav) }
     ) {
-        var isRightPanelVisible by remember { mutableStateOf(false) } // Default to false until a song is played
-        val navController = remember { NavController(Screen.Login) }
         var searchQuery by remember { mutableStateOf("") }
-        
-        val authRepository = remember { com.watermelon.music.data.AuthRepository() }
-        androidx.compose.runtime.LaunchedEffect(Unit) {
-            com.watermelon.music.data.listening.ListeningTracker.startUploads()
-            if (authRepository.checkSession()) {
-                navController.navigate(Screen.Home)
-            } else {
-                navController.navigate(Screen.Login)
+        LaunchedEffect(Unit) {
+            ListeningTracker.startUploads()
+            launch { YtDlp.keepFresh() }
+            launch {
+                if (!Updater.installed) return@launch
+                Updater.check()
+                (Updater.state.value as? UpdateState.Available)?.let { AppUi.say("Version ${it.version} is ready. Install it in Settings.") }
             }
+            nav.navigate(if (AuthRepository().checkSession()) Screen.Home else Screen.Login)
         }
-        
-        // Observe current song and show right panel when it changes
-        val currentSong by playerViewModel.currentSong.collectAsState()
-        androidx.compose.runtime.LaunchedEffect(currentSong) {
-            if (currentSong != null) {
-                isRightPanelVisible = true
-            }
-        }
-        
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
             CustomTitleBar(
-                state = windowState,
-                onClose = ::exitApplication,
-                navController = navController,
-                searchQuery = searchQuery,
-                onSearchQueryChange = { 
-                    searchQuery = it
-                    if (it.isNotEmpty() && navController.currentScreen !is Screen.Search) {
-                        navController.navigate(Screen.Search)
-                    }
-                }
+                state = windowState, onClose = ::exitApplication, navController = nav, searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it; if (it.isNotEmpty()) nav.navigate(Screen.Search) }
             )
-            App(
-                playerViewModel = playerViewModel,
-                authViewModel = authViewModel,
-                navController = navController,
-                searchQuery = searchQuery,
-                isRightPanelVisible = isRightPanelVisible,
-                onToggleRightPanel = { isRightPanelVisible = false } // Only close it now
-            )
+            App(player, auth, home, nav, searchQuery, { searchQuery = it }, ::exitApplication)
         }
     }
 }

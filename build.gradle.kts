@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     kotlin("jvm") version "1.9.23"
     kotlin("plugin.serialization") version "1.9.23"
@@ -49,11 +52,36 @@ dependencies {
     // NewPipe Extraction
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.2")
     
+    // Writes lyrics from other scripts in English letters
+    implementation("com.ibm.icu:icu4j:75.1")
+
     // JSON
     implementation("org.json:json:20231013")
 
     testImplementation(kotlin("test-junit"))
 }
+
+// The official yt-dlp program fetches the songs. It goes into the installer, so users need nothing else.
+val ytDlpVersion = "2026.12.12"
+val ytDlpSha256 = "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+val bundledTools = layout.buildDirectory.dir("bundled-tools")
+
+val fetchYtDlp by tasks.registering {
+    val target = bundledTools.map { it.file("windows/yt-dlp.exe") }
+    val url = "https://github.com/yt-dlp/yt-dlp/releases/download/$ytDlpVersion/yt-dlp.exe"
+    val expected = ytDlpSha256
+    inputs.property("sha256", expected)
+    outputs.file(target)
+    doLast {
+        val file = target.get().asFile
+        file.parentFile.mkdirs()
+        val bytes = URI(url).toURL().openStream().use { it.readBytes() }
+        val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        check(actual == expected) { "yt-dlp.exe is not the expected file" }
+        file.writeBytes(bytes)
+    }
+}
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(fetchYtDlp) }
 
 compose.desktop {
     application {
@@ -61,6 +89,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi)
             packageName = "Watermelon"
+            appResourcesRootDir.set(bundledTools)
             packageVersion = "1.0.0"
             windows {
                 iconFile.set(project.file("src/main/resources/watermelon.ico"))

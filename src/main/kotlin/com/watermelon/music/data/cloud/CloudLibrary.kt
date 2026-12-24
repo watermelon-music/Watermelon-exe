@@ -1,12 +1,17 @@
 package com.watermelon.music.data.cloud
 
 import com.watermelon.music.data.Playlist
+import com.watermelon.music.data.social.Person
+import com.watermelon.music.domain.model.PlaylistSource
 import com.watermelon.music.domain.model.Song
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
 
@@ -68,27 +73,69 @@ class CloudLibrary(private val cloud: CloudClient = CloudClient.shared) {
 
     /** The first call for an account moves its Supabase playlists over (done by the server). */
     suspend fun playlists(): List<Playlist> =
-        cloud.json.decodeFromJsonElement(ListSerializer(PlaylistRow.serializer()), cloud.get("/v1/playlists")).map { p ->
-            Playlist(p.id, p.name, p.songs.sortedBy { it.position }.map { it.toSong() })
-        }
+        cloud.json.decodeFromJsonElement(ListSerializer(PlaylistRow.serializer()), cloud.get("/v1/playlists")).map { it.toPlaylist() }
 
-    suspend fun create(id: String, name: String) {
-        cloud.post("/v1/playlists", buildJsonObject { put("id", id); put("name", name) })
+    suspend fun create(p: Playlist) {
+        cloud.post("/v1/playlists", buildJsonObject {
+            put("id", p.id); put("name", p.name); put("source", p.source.key)
+            p.description?.let { put("description", it) }
+            p.coverUrl?.let { put("cover_url", it) }
+            p.sourceUrl?.let { put("source_url", it) }
+            if (p.songs.isNotEmpty()) put("songs", songsJson(p.songs))
+        })
     }
+
+    suspend fun edit(id: String, name: String, description: String?) {
+        cloud.patch("/v1/playlists/${enc(id)}", buildJsonObject { put("name", name); put("description", description) })
+    }
+
+    /** The code that goes into a share link; made once, then always the same. */
+    suspend fun shareCode(id: String): String =
+        cloud.post("/v1/playlists/${enc(id)}/share", buildJsonObject {}).jsonObject.getValue("share_code").jsonPrimitive.content
+
+    /** Turns inviting friends on or off; the answer is the invite code while it is on. */
+    suspend fun setCollaborative(id: String, on: Boolean): String? =
+        cloud.post("/v1/playlists/${enc(id)}/collaborative", buildJsonObject { put("enabled", on) })
+            .jsonObject["collab_code"]?.jsonPrimitive?.contentOrNull
+
+    suspend fun join(id: String, code: String) {
+        cloud.post("/v1/playlists/join", buildJsonObject { put("playlist_id", id); put("code", code) })
+    }
+
+    suspend fun copyShared(id: String, code: String?): Playlist = cloud.json.decodeFromJsonElement(
+        PlaylistRow.serializer(),
+        cloud.post("/v1/playlists/copy", buildJsonObject { put("playlist_id", id); put("share_code", code.orEmpty()) })
+    ).toPlaylist()
+
+    suspend fun replaceSongs(id: String, songs: List<Song>) {
+        cloud.put("/v1/playlists/${enc(id)}/songs", buildJsonObject { put("songs", songsJson(songs)) })
+    }
+
+    suspend fun members(id: String): List<Member> {
+        val reply = cloud.json.decodeFromJsonElement(MembersReply.serializer(), cloud.get("/v1/playlists/${enc(id)}/members"))
+        return reply.people.map { Member(it.id, it.name, it.avatar_url, it.id == reply.owner_id) }.sortedByDescending { it.isOwner }
+    }
+
+    data class Member(val id: String, val name: String, val avatarUrl: String?, val isOwner: Boolean)
 
     suspend fun delete(id: String) { cloud.delete("/v1/playlists/${enc(id)}") }
 
     suspend fun addSong(playlistId: String, song: Song) {
-        cloud.post("/v1/playlists/${enc(playlistId)}/songs", buildJsonObject { put("songs", buildJsonArray { add(songJson(song)) }) })
+        cloud.post("/v1/playlists/${enc(playlistId)}/songs", buildJsonObject { put("songs", songsJson(listOf(song))) })
     }
 
     suspend fun removeSong(playlistId: String, songId: String) {
         cloud.delete("/v1/playlists/${enc(playlistId)}/songs/${enc(songId)}")
     }
 
+    private fun songsJson(songs: List<Song>) = buildJsonArray { songs.forEach { add(songJson(it)) } }
+
     private fun songJson(s: Song) = buildJsonObject {
         put("song_id", s.id); put("title", s.title); put("artist", s.artist)
         if (s.thumbnail.isNotBlank()) put("cover_url", s.thumbnail)
+        // The phone plays from this address, so a song added here must carry one.
+        val url = s.streamUrl?.takeIf { it.isNotBlank() } ?: if (VIDEO_ID.matches(s.id)) "https://www.youtube.com/watch?v=${s.id}" else null
+        url?.let { put("audio_url", it) }
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
@@ -111,5 +158,19 @@ class CloudLibrary(private val cloud: CloudClient = CloudClient.shared) {
     private data class LikesReply(val favorites: List<SongRow> = emptyList(), val radio_favorites: List<RadioRow> = emptyList())
 
     @Serializable
-    private data class PlaylistRow(val id: String, val name: String = "", val songs: List<SongRow> = emptyList())
+    private data class PlaylistRow(
+        val id: String, val name: String = "", val songs: List<SongRow> = emptyList(), val description: String? = null,
+        val cover_url: String? = null, val source: String? = null, val source_url: String? = null,
+        val is_collaborative: Boolean = false, val collab_code: String? = null, val shared_with_me: Boolean = false
+    ) {
+        fun toPlaylist() = Playlist(
+            id, name, songs.sortedBy { it.position }.map { it.toSong() }, description, cover_url,
+            PlaylistSource.resolve(source, description), source_url, is_collaborative, collab_code, shared_with_me
+        )
+    }
+
+    @Serializable
+    private data class MembersReply(val owner_id: String, val people: List<Person> = emptyList())
+
+    private companion object { val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}") }
 }

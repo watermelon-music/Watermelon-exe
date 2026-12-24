@@ -133,6 +133,7 @@ fun WindowScope.CustomTitleBar(
                             onValueChange = onSearchQueryChange,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .typing()
                                 .onFocusChanged { focusState ->
                                     if (focusState.isFocused && navController.currentScreen !is Screen.Search) {
                                         navController.navigate(Screen.Search)
@@ -181,6 +182,14 @@ fun WindowScope.CustomTitleBar(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (!isAuthScreen) {
+                    val inbox by com.watermelon.music.data.social.SocialEngine.inbox.collectAsState()
+                    Box {
+                        IconAction(Icons.Default.Notifications, "Notifications", tint = Color.White, size = 22.dp) { AppUi.inboxOpen = true }
+                        if (inbox.waiting > 0) Box(
+                            Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape).background(Colors.red), contentAlignment = Alignment.Center
+                        ) { Text("${inbox.waiting.coerceAtMost(9)}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    IconAction(Icons.Default.Settings, "Settings", tint = Color.White, size = 22.dp) { navController.navigate(Screen.Settings) }
                     // Profile
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

@@ -1,705 +1,208 @@
 package com.watermelon.music.ui.home
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.PointerMatcher
-import androidx.compose.foundation.onClick
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
-import androidx.compose.material.TextField
-import androidx.compose.material.TextFieldDefaults
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.animation.Crossfade
-import kotlinx.coroutines.delay
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.animation.core.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.watermelon.music.data.PremiumManager
-import com.watermelon.music.data.LibraryEngine
+import com.watermelon.music.data.*
+import com.watermelon.music.data.cloud.CloudClient
+import com.watermelon.music.data.repository.MusicCatalogRepository
+import com.watermelon.music.data.social.attempt
+import com.watermelon.music.domain.importer.MusicFilter
+import com.watermelon.music.domain.model.HOME_CATEGORIES
 import com.watermelon.music.domain.model.Song
 import com.watermelon.music.navigation.NavController
 import com.watermelon.music.navigation.Screen
-import com.watermelon.music.ui.components.SongActionDialog
+import com.watermelon.music.ui.components.*
 import com.watermelon.music.ui.player.PlayerViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun HomeScreen(playerViewModel: PlayerViewModel? = null) {
-    val viewModel = remember { HomeViewModel() }
+@Serializable
+data class Announcement(val id: Long, val message: String, val sender: String? = null)
 
-    var selectedActionSong by remember { mutableStateOf<Song?>(null) }
-    var isBroadcastAction by remember { mutableStateOf(false) }
-    var actionSongsList by remember { mutableStateOf<List<Song>?>(null) }
-    var songToAddToPlaylist by remember { mutableStateOf<Song?>(null) }
-    
-    val library by LibraryEngine.library.collectAsState()
+@Serializable
+private data class PublicConfig(val broadcasts: List<Announcement> = emptyList(), val remote_config: RemoteConfig? = null)
 
-    if (songToAddToPlaylist != null) {
-        androidx.compose.material.AlertDialog(
-            onDismissRequest = { songToAddToPlaylist = null },
-            backgroundColor = Color(0xFF1E1E1E),
-            title = { Text("Add to Playlist", color = Color.White) },
-            text = {
-                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
-                    items(library.playlists) { playlist ->
-                        Text(
-                            text = playlist.name,
-                            color = Color.White,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    LibraryEngine.addSongToPlaylist(playlist.id, songToAddToPlaylist!!)
-                                    songToAddToPlaylist = null
-                                }
-                                .padding(vertical = 12.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                androidx.compose.material.TextButton(onClick = { songToAddToPlaylist = null }) {
-                    Text("Close", color = Color(0xFFFF3B3B))
-                }
-            }
-        )
-    }
-    
-    if (selectedActionSong != null) {
-        val song = selectedActionSong!!
-        val isLiked = if (isBroadcastAction) {
-            library.likedRadios.any { it.id == song.id || (it.streamUrl == song.streamUrl && !it.streamUrl.isNullOrEmpty()) } ||
-            library.likedBroadcasts.any { it.id == song.id || (it.streamUrl == song.streamUrl && !it.streamUrl.isNullOrEmpty()) }
-        } else {
-            library.likedSongs.any { it.id == song.id || (it.streamUrl == song.streamUrl && !it.streamUrl.isNullOrEmpty()) }
-        }
-        
-        SongActionDialog(
-            song = song,
-            isLiked = isLiked,
-            isRadioOrBroadcast = isBroadcastAction,
-            onDismiss = { selectedActionSong = null },
-            onPlay = {
-                if (isBroadcastAction) {
-                    if (actionSongsList != null) {
-                        playerViewModel?.playRadio(selectedActionSong!!, actionSongsList!!)
-                    } else {
-                        playerViewModel?.playRadio(selectedActionSong!!)
-                    }
-                } else {
-                    if (actionSongsList != null) {
-                        playerViewModel?.playSong(selectedActionSong!!, actionSongsList!!)
-                    } else {
-                        playerViewModel?.playSong(selectedActionSong!!)
-                    }
-                }
-            },
-            onLike = {
-                if (isBroadcastAction) {
-                    LibraryEngine.toggleLikeRadio(selectedActionSong!!)
-                } else {
-                    LibraryEngine.toggleLike(selectedActionSong!!)
-                }
-            },
-            onAddToPlaylist = {
-                songToAddToPlaylist = selectedActionSong
-                selectedActionSong = null
-            }
-        )
+@Serializable
+private data class RemoteConfig(val maintenance_mode: Boolean = false)
+
+/** Kept while the app is open, so going back to Home doesn't load everything again. */
+class HomeViewModel {
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val catalog = MusicCatalogRepository()
+    private val taste = HomeTaste()
+    private var rows: Job? = null
+
+    var hits by mutableStateOf<List<Song>>(emptyList()); private set
+    var language by mutableStateOf<Pair<String, List<Song>>?>(null); private set
+    var genres by mutableStateOf<Map<String, List<Song>>>(emptyMap()); private set
+    var recent by mutableStateOf<List<Song>>(emptyList()); private set
+    var mine by mutableStateOf<DailyTaste?>(null); private set
+    var announcements by mutableStateOf<List<Announcement>>(emptyList()); private set
+    var maintenance by mutableStateOf(false); private set
+    var loading by mutableStateOf(true); private set
+
+    init {
+        load()
+        checkNews()
+        scope.launch { signedInUser().collectLatest { uid -> recent = emptyList(); mine = null; if (uid != null) personal(uid) } }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
-        if (viewModel.isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center),
-                color = Color(0xFFFF4040)
-            )
-        } else if (viewModel.isError) {
-            Text(
-                text = "Failed to load home data. Please try again.",
-                color = Color.White,
-                modifier = Modifier.align(Alignment.Center)
-            )
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                
-                // TOP BAR
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Logo Text
-                    Text(
-                        text = "Watermelon",
-                        color = Color(0xFFF6070A), // Dark Red/Watermelon color
-                        fontSize = 48.sp, // Much bigger as requested
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f).padding(horizontal = 16.dp)
-                ) {
-                    // FILTER CHIPS
-                    item {
-                        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(text = "Music", isSelected = viewModel.currentFilter == HomeViewModel.Filter.MUSIC) {
-                                viewModel.setFilter(HomeViewModel.Filter.MUSIC)
-                            }
-                            FilterChip(text = "Radio & Broadcast", isSelected = viewModel.currentFilter == HomeViewModel.Filter.RADIO) {
-                                viewModel.setFilter(HomeViewModel.Filter.RADIO)
-                            }
-                        }
-                    }
-
-
-
-                    // No Recommended Row anymore, jump straight to Categories
-                    
-                    item {
-                        Spacer(modifier = Modifier.height(16.dp))
-                    }
-                    if (viewModel.currentFilter == HomeViewModel.Filter.RADIO) {
-                        if (viewModel.selectedRadioCountry == null) {
-                            if (viewModel.topGlobalRadios.isNotEmpty()) {
-                                item {
-                                    SongCategoryRow(
-                                        category = "Top Global Radios",
-                                        songs = viewModel.topGlobalRadios,
-                                        onSongClick = { song -> playerViewModel?.playRadio(song) }
-                                    )
-                                }
-                            }
-                            item {
-                                Text(
-                                    text = "Browse by Country",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(bottom = 16.dp, top = 8.dp)
-                                )
-                            }
-                            
-                            val chunkedCountries = viewModel.radioCountries.chunked(3)
-                            items(chunkedCountries) { rowCountries ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                                ) {
-                                    for (country in rowCountries) {
-                                        CountryCard(
-                                            country = country,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = { viewModel.selectRadioCountry(country) }
-                                        )
-                                    }
-                                    for (i in rowCountries.size until 3) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(16.dp))
-                            }
-                        } else {
-                            item {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .padding(bottom = 16.dp)
-                                        .clickable { viewModel.selectRadioCountry(null) }
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Back to Countries", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                                }
-                                Text(
-                                    text = "Top Stations in ${viewModel.selectedRadioCountry?.name}",
-                                    color = Color.White,
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(bottom = 24.dp)
-                                )
-                            }
-                            
-                            val chunkedStations = viewModel.countryStations.chunked(4)
-                            items(chunkedStations) { rowStations ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                    for (station in rowStations) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            ModernSongCard(station) {
-                                                playerViewModel?.playRadio(station, viewModel.countryStations)
-                                            }
-                                        }
-                                    }
-                                    for (i in rowStations.size until 4) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(24.dp))
-                            }
-                        }
-
-                    } else {
-                        items(viewModel.currentCategories) { category ->
-                            val songs = viewModel.categories[category.id]
-                            if (!songs.isNullOrEmpty()) {
-                                if (viewModel.currentFilter == HomeViewModel.Filter.BROADCASTS) {
-                                    SexyBroadcastSection(
-                                        category = category.title,
-                                        songs = songs,
-                                        onSongClick = { song -> playerViewModel?.playRadio(song, songs) },
-                                        onSongRightClick = { song -> 
-                                            selectedActionSong = song
-                                            isBroadcastAction = true
-                                            actionSongsList = songs
-                                        }
-                                    )
-                                } else {
-                                    SongCategoryRow(
-                                        category = category.title,
-                                        songs = songs,
-                                        onSongClick = { song -> playerViewModel?.playSong(song, songs) },
-                                        onSongRightClick = { song -> 
-                                            selectedActionSong = song
-                                            isBroadcastAction = false
-                                            actionSongsList = songs
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    fun load() {
+        rows?.cancel()
+        rows = scope.launch {
+            loading = true
+            hits = songs("latest hit songs music").take(12)
+            loading = false
+            val lang = AppSettings.value.contentLanguage
+            lang.homeQuery?.let { q -> language = "Top in ${lang.label}" to songs(q) }
+            // One after another: many searches at once make YouTube refuse.
+            for (c in HOME_CATEGORIES) songs(c.query).takeIf { it.isNotEmpty() }?.let { genres = genres + (c.id to it) }
         }
     }
-}
 
-@Composable
-fun HeroBanner(viewModel: HomeViewModel, playerViewModel: PlayerViewModel?) {
-    val carouselSongs = viewModel.topHits.take(5)
-    if (carouselSongs.isEmpty()) {
-        // Fallback static banner if no songs are loaded
-        Box(
-            modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF111111))
-        )
-        return
-    }
-
-    var currentIndex by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
-    
-    androidx.compose.runtime.LaunchedEffect(carouselSongs) {
-        while (true) {
-            kotlinx.coroutines.delay(3000)
-            if (carouselSongs.isNotEmpty()) {
-                currentIndex = (currentIndex + 1) % carouselSongs.size
+    /** Announcements, and whether the service is closed for maintenance. */
+    fun checkNews() {
+        scope.launch {
+            attempt { CloudClient.shared.let { it.json.decodeFromJsonElement(PublicConfig.serializer(), it.get("/v1/public/config")) } }.onSuccess {
+                announcements = it.broadcasts
+                maintenance = it.remote_config?.maintenance_mode == true
             }
         }
     }
 
-    val currentSong = carouselSongs.getOrNull(currentIndex) ?: return
+    private suspend fun songs(query: String) = catalog.search(query).filter { MusicFilter.isMusic(it.title, it.durationMs) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(400.dp) // Increased height from 300 to 400
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF111111))
-    ) {
-        // Background Image
-        AsyncImage(
-            model = currentSong.thumbnail,
-            contentDescription = "Concert",
-            contentScale = ContentScale.Crop, // Fill the rectangle
-            alignment = Alignment.Center, 
-            modifier = Modifier.fillMaxSize()
-        )
-        // Dark Gradient Overlay for readability (darker on left)
-        Box(
-            modifier = Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    colors = listOf(Color.Black.copy(alpha = 0.9f), Color.Black.copy(alpha = 0.3f), Color.Transparent)
-                )
-            )
-        )
-        
-        // Content
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = currentSong.title,
-                color = Color.White,
-                fontSize = 42.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Experience the newest from ${currentSong.artist}!",
-                color = Color.LightGray,
-                fontSize = 14.sp,
-                lineHeight = 20.sp
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            
-            // Play Now Button
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFFF6070A))
-                    .clickable {
-                        playerViewModel?.playSong(currentSong)
-                    }
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Play Now", color = Color.White, fontWeight = FontWeight.Bold)
+    private suspend fun personal(uid: String) {
+        mine = taste.cached(uid)
+        val plays = attempt { taste.plays() }.getOrNull() ?: return
+        recent = plays.filter { MusicFilter.isMusic(it.title) }.distinctBy { it.song_id }.take(15).map { it.song }
+        taste.today(uid, plays, LibraryEngine.library.value.likedSongs)?.let { mine = it }
+    }
+}
+
+@Composable
+fun HomeScreen(model: HomeViewModel, player: PlayerViewModel, nav: NavController) {
+    val settings by AppSettings.data.collectAsState()
+    LaunchedEffect(settings.contentLanguage) { if (model.language != null && model.language?.first != "Top in ${settings.contentLanguage.label}") model.load() }
+
+    LazyColumn(Modifier.fillMaxSize().background(Colors.background), contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+        items(model.announcements.filter { it.id !in settings.seenBroadcasts }, key = { "a${it.id}" }) { a ->
+            Row(Modifier.padding(horizontal = 28.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Colors.card).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Campaign, null, tint = Colors.soft, modifier = Modifier.size(24.dp)); Spacer(Modifier.width(14.dp))
+                Text(a.message, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
+                IconAction(Icons.Default.Close, "Dismiss") { AppSettings.change { it.copy(seenBroadcasts = it.seenBroadcasts + a.id) } }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun ModernSongCard(song: Song, modifier: Modifier = Modifier.width(180.dp), onSongRightClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    Column(
-        modifier = modifier
-            .run {
-                if (onSongRightClick != null) {
-                    onClick(
-                        matcher = PointerMatcher.mouse(PointerButton.Secondary),
-                        onClick = onSongRightClick
-                    ).onClick(
-                        matcher = PointerMatcher.mouse(PointerButton.Primary),
-                        onClick = onClick
-                    )
-                } else {
-                    clickable(onClick = onClick)
-                }
-            }
-    ) {
-        AsyncImage(
-            model = song.thumbnail,
-            contentDescription = "Song Thumbnail",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF1E1E1E))
-        )
-        
-        Spacer(modifier = Modifier.height(12.dp))
-        
-        Text(
-            text = song.title,
-            color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        
-        Text(
-            text = song.artist,
-            color = Color(0xFFF6070A), // Red for artist name to match the aesthetic
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-    }
-}
-
-@Composable
-fun SongCategoryRow(category: String, songs: List<Song>, onSongRightClick: ((Song) -> Unit)? = null, onSongClick: (Song) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = category,
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            items(songs) { song ->
-                ModernSongCard(
-                    song = song,
-                    onSongRightClick = { onSongRightClick?.invoke(song) },
-                    onClick = { onSongClick(song) }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun SexyBroadcastSection(category: String, songs: List<Song>, onSongRightClick: ((Song) -> Unit)? = null, onSongClick: (Song) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp)) {
-        Text(
-            text = category,
-            color = Color.White,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-        
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            maxItemsInEachRow = 5
-        ) {
-            for (song in songs.take(10)) { // Show up to 10 so we have 2 rows of 5
-                BroadcastCard(
-                    song = song,
-                    modifier = Modifier.weight(1f),
-                    onSongRightClick = { onSongRightClick?.invoke(song) },
-                    onClick = { onSongClick(song) }
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun BroadcastCard(song: Song, modifier: Modifier = Modifier, onSongRightClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .aspectRatio(1f) // Make it perfectly square
-            .clip(RoundedCornerShape(16.dp))
-            .run {
-                if (onSongRightClick != null) {
-                    onClick(
-                        matcher = PointerMatcher.mouse(PointerButton.Secondary),
-                        onClick = onSongRightClick
-                    ).onClick(
-                        matcher = PointerMatcher.mouse(PointerButton.Primary),
-                        onClick = onClick
-                    )
-                } else {
-                    clickable(onClick = onClick)
-                }
-            }
-    ) {
-        AsyncImage(
-            model = song.thumbnail, // Revert to original thumbnail
-            contentDescription = "Cover",
-            contentScale = ContentScale.Fit, // Use Fit to not stretch tiny favicons
-            modifier = Modifier.fillMaxSize().background(Color(0xFF1E1E1E))
-        )
-        
-        // Dark gradient overlay from bottom up
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))
-                    )
-                )
-        )
-        
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.Bottom
-        ) {
-            Text(
-                text = song.title,
-                color = Color.White,
-                fontSize = 16.sp, // Slightly larger text for big cards
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFF6070A)))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "LIVE NOW",
-                    color = Color(0xFFF6070A),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun RadioGridBox(radios: List<Song>, onSongRightClick: ((Song) -> Unit)? = null, onSongClick: (Song) -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(260.dp) // Matched height and reduced slightly
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF1E1E1E))
-            .padding(16.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            val rows = radios.chunked(2)
-            for (rowSongs in rows) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    for (song in rowSongs) {
-                        ModernSongCard(
-                            song = song,
-                            modifier = Modifier.weight(1f),
-                            onSongRightClick = { onSongRightClick?.invoke(song) },
-                            onClick = { onSongClick(song) }
-                        )
-                    }
-                    if (rowSongs.size < 2) {
-                        Spacer(modifier = Modifier.weight((2 - rowSongs.size).toFloat()))
-                    }
+        if (model.recent.isNotEmpty()) songRow("Continue listening", model.recent, player)
+        model.mine?.dailyMix?.let { mix -> item(key = "mix") { MixRow("Made for you", listOf(mix), player) } }
+        model.mine?.artists?.takeIf { it.isNotEmpty() }?.let { artists ->
+            item(key = "artists") {
+                Shelf("Your favourite artists") {
+                    items(artists, key = { it.name }) { a -> ArtistBubble(a.name, a.imageUrl) { nav.navigate(Screen.Artist(a.name, a.url)) } }
                 }
             }
         }
+        if (model.hits.isNotEmpty()) songRow("Top hits", model.hits, player)
+        else if (!model.loading) item(key = "offline") {
+            EmptyNote(Icons.Default.WifiOff, "Couldn't load music", "Check your internet. Your downloads still play.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionButton("Try again") { model.load() }
+                    ActionButton("Open downloads", kind = Kind.QUIET) { nav.navigate(Screen.Downloads) }
+                }
+            }
+        } else item(key = "loading") { Loading() }
+        model.mine?.moreLikes?.forEach { m -> item(key = "more-${m.artist.name}") { MixRow("More like ${m.artist.name}", m.mixes, player) } }
+        model.language?.let { (title, songs) -> if (songs.isNotEmpty()) songRow(title, songs, player) }
+        HOME_CATEGORIES.forEach { c -> model.genres[c.id]?.let { songRow(c.title, it, player) } }
     }
 }
 
-@Composable
-fun RotatingBroadcastBox(broadcasts: List<Song>, onSongRightClick: ((Song) -> Unit)? = null, onSongClick: (Song) -> Unit) {
-    if (broadcasts.isEmpty()) return
-    var currentIndex by remember { mutableStateOf(0) }
+private fun androidx.compose.foundation.lazy.LazyListScope.songRow(title: String, songs: List<Song>, player: PlayerViewModel) = item(key = title) {
+    Shelf(title) { items(songs, key = { it.id }) { s -> SongCard(s, Modifier.width(168.dp)) { player.playSong(s, songs) } } }
+}
 
-    LaunchedEffect(broadcasts) {
-        while (true) {
-            delay(3000)
-            currentIndex = (currentIndex + 1) % broadcasts.size
+/** A titled row that scrolls sideways, with arrows for people without a touchpad. */
+@Composable
+fun Shelf(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 28.dp, end = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconAction(Icons.Default.ChevronLeft, "Back", tint = if (list.canScrollBackward) Color.White else Colors.raised, size = 24.dp) { scope.launch { list.animateScrollToItem((list.firstVisibleItemIndex - 4).coerceAtLeast(0)) } }
+            IconAction(Icons.Default.ChevronRight, "Forward", tint = if (list.canScrollForward) Color.White else Colors.raised, size = 24.dp) { scope.launch { list.animateScrollToItem(list.firstVisibleItemIndex + 4) } }
         }
-    }
-
-    Crossfade(targetState = currentIndex) { index ->
-        val song = broadcasts[index]
-        BroadcastCard(
-            song = song,
-            modifier = Modifier.fillMaxWidth().height(260.dp), // Matched height and reduced slightly
-            onSongRightClick = { onSongRightClick?.invoke(song) },
-            onClick = { onSongClick(song) }
-        )
+        LazyRow(state = list, contentPadding = PaddingValues(horizontal = 28.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }
 
 @Composable
-fun FilterChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape) // Fully rounded like playlist section
-            .background(if (isSelected) Color(0xFFFF4040) else Color(0xFF1A1A1A)) // Use theme red instead of white
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp), // Slightly larger
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = if (isSelected) Color.White else Color.Gray, // Better contrast
-            fontWeight = FontWeight.Bold,
-            fontSize = 15.sp
-        )
+fun SongCard(song: Song, modifier: Modifier = Modifier, live: Boolean = false, onPlay: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).songClicks({ AppUi.menuFor = song }, onPlay)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Colors.raised), Alignment.Center) {
+            Icon(if (live) Icons.Default.Radio else Icons.Default.MusicNote, null, tint = Colors.muted, modifier = Modifier.fillMaxSize(0.25f))
+            if (song.thumbnail.isNotBlank()) AsyncImage(song.thumbnail, null, Modifier.fillMaxSize(), contentScale = if (live) ContentScale.Fit else ContentScale.Crop)
+        }
+        Text(song.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 9.dp))
+        Text(song.artist, color = Colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-fun CountryCard(country: com.watermelon.music.domain.model.Country, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .height(96.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF1A1A24), Color(0xFF101015))
-                )
-            )
-            .clickable(onClick = onClick)
-    ) {
+fun ArtistBubble(name: String, photo: String?, onClick: () -> Unit) {
+    Column(Modifier.width(132.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Cover(photo, 116.dp, CircleShape, Icons.Default.Person)
+        Text(name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+    }
+}
+
+@Composable
+private fun MixRow(title: String, mixes: List<Mix>, player: PlayerViewModel) = Shelf(title) {
+    items(mixes, key = { it.title }) { m ->
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
+            Modifier.width(330.dp).height(116.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(Color(0xFF3B0F1B), Colors.card)))
+                .clickable { player.playSong(m.songs.first(), m.songs) }.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Flag image
-            AsyncImage(
-                model = "https://flagcdn.com/w320/${country.isoCode.lowercase()}.png",
-                contentDescription = "${country.name} flag",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-            )
-            
-            Spacer(modifier = Modifier.width(16.dp))
-            
-            Text(
-                text = country.name,
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            
-            Spacer(modifier = Modifier.weight(1f))
-            
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = "Go",
-                tint = Color(0xFFF6070A),
-                modifier = Modifier.size(24.dp)
-            )
+            Box(Modifier.width(112.dp)) {
+                m.images.take(3).reversed().let { shown -> shown.forEachIndexed { i, url -> Cover(url, 72.dp, CircleShape, Icons.Default.Person, Modifier.padding(start = ((shown.size - 1 - i) * 20).dp)) } }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(m.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(m.subtitle, color = Colors.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+            }
+            Icon(Icons.Default.PlayCircle, "Play", tint = Colors.red, modifier = Modifier.size(36.dp))
         }
     }
 }
-

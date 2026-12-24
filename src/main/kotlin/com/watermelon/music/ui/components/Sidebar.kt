@@ -1,162 +1,70 @@
 package com.watermelon.music.ui.components
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.*
+import androidx.compose.material.Icon
+import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import androidx.compose.ui.unit.sp
 import com.watermelon.music.data.LibraryEngine
 import com.watermelon.music.navigation.NavController
 import com.watermelon.music.navigation.Screen
+import com.watermelon.music.ui.library.PlaylistCover
 
 @Composable
-fun Sidebar(navController: NavController) {
+fun Sidebar(nav: NavController) {
     val library by LibraryEngine.library.collectAsState()
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var newPlaylistName by remember { mutableStateOf("") }
-
-    Column(
-        modifier = Modifier
-            .fillMaxHeight()
-            .width(72.dp)
-            .background(Color(0xFF050505)) // Pitch Black
-            .padding(vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Plus Button
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF1E1E1E))
-                .clickable { 
-                    if (library.playlists.size < 2) showCreateDialog = true 
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "Add",
-                tint = Color.White,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-        
-        Spacer(modifier = Modifier.height(24.dp))
-        
-        // Liked Songs (Heart)
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(Color(0xFFF6070A))
-                .clickable { navController.navigate(Screen.Library) },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Favorite,
-                contentDescription = "Liked Songs",
-                tint = Color.White,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Playlists
-        library.playlists.forEach { playlist ->
-            val coverUrl = playlist.songs.firstOrNull()?.thumbnail ?: "https://community.spotify.com/t5/image/serverpage/image-id/25294i2836BD1C1A31BDF2/image-dimensions/250x250"
-            PlaylistIcon(
-                url = coverUrl,
-                onClick = { navController.navigate(Screen.Library) }
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-    }
-
-    if (showCreateDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            backgroundColor = Color(0xFF1E1E1E),
-            title = { Text("Create Playlist", color = Color.White) },
-            text = {
-                TextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = { Text("Playlist Name", color = Color.Gray) },
-                    colors = TextFieldDefaults.textFieldColors(
-                        textColor = Color.White,
-                        backgroundColor = Color(0xFF282828),
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
-                    )
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (newPlaylistName.isNotBlank()) {
-                            LibraryEngine.createPlaylist(newPlaylistName)
-                            newPlaylistName = ""
-                            showCreateDialog = false
-                            navController.navigate(Screen.Library)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFFFF3B3B))
-                ) {
-                    Text("Create", color = Color.White)
-                }
-            },
-            dismissButton = {
-                Button(
-                    onClick = { showCreateDialog = false },
-                    colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF282828))
-                ) {
-                    Text("Cancel", color = Color.White)
+    val now = nav.currentScreen
+    Column(Modifier.fillMaxHeight().width(84.dp).background(Color(0xFF050505)).padding(top = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Item(Icons.Default.Home, "Home", now is Screen.Home) { nav.navigate(Screen.Home) }
+        Item(Icons.Default.Radio, "Radio", now is Screen.Radio) { nav.navigate(Screen.Radio) }
+        Item(Icons.Default.LibraryMusic, "Library", now is Screen.Library) { nav.navigate(Screen.Library) }
+        Item(Icons.Default.EmojiEvents, "Ranks", now is Screen.Leaderboard) { nav.navigate(Screen.Leaderboard) }
+        Box(Modifier.padding(vertical = 8.dp).width(36.dp).height(1.dp).background(Color(0xFF262626)))
+        LazyColumn(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            item {
+                Box(Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(Colors.raised).clickable(onClickLabel = "New playlist") { AppUi.creating = true }, Alignment.Center) {
+                    Icon(Icons.Default.Add, "New playlist", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
-        )
+            item {
+                Box(Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(Colors.red).clickable { nav.navigate(Screen.LikedSongs) }, Alignment.Center) {
+                    Icon(Icons.Default.Favorite, "Liked songs", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+            }
+            items(library.playlists, key = { it.id }) { p ->
+                val open = (now as? Screen.Playlist)?.id == p.id
+                Box(
+                    Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).border(2.dp, if (open) Colors.soft else Color.Transparent, RoundedCornerShape(12.dp))
+                        .clickable(onClickLabel = p.name) { nav.navigate(Screen.Playlist(p.id)) }
+                ) { PlaylistCover(p) }
+            }
+        }
     }
 }
 
 @Composable
-fun PlaylistIcon(url: String, onClick: () -> Unit = {}) {
-    AsyncImage(
-        model = url,
-        contentDescription = "Playlist",
-        contentScale = ContentScale.Crop,
-        modifier = Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-    )
-}
-
-@Composable
-fun AvatarIcon(url: String) {
-    AsyncImage(
-        model = url,
-        contentDescription = "User",
-        contentScale = ContentScale.Crop,
-        modifier = Modifier
-            .size(56.dp)
-            .clip(CircleShape)
-            .clickable { }
-    )
+private fun Item(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    val tint = if (selected) Color.White else Colors.muted
+    Column(
+        Modifier.width(70.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) Colors.raised else Color.Transparent).clickable(onClick = onClick).padding(vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, null, tint = if (selected) Colors.soft else tint, modifier = Modifier.size(23.dp))
+        Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 3.dp))
+    }
 }

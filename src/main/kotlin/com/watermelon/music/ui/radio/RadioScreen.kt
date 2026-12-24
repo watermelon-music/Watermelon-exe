@@ -3,178 +3,102 @@ package com.watermelon.music.ui.radio
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.CircularProgressIndicator
-import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.PointerMatcher
-import androidx.compose.foundation.onClick
-import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import com.watermelon.music.data.AppSettings
+import com.watermelon.music.data.remote.RadioBrowserApi
 import com.watermelon.music.data.repository.MusicCatalogRepository
+import com.watermelon.music.domain.model.Country
 import com.watermelon.music.domain.model.Song
-import com.watermelon.music.data.LibraryEngine
-import com.watermelon.music.ui.components.SongActionDialog
+import com.watermelon.music.ui.components.*
+import com.watermelon.music.ui.home.SongCard
+import com.watermelon.music.ui.library.Chip
 import com.watermelon.music.ui.player.PlayerViewModel
 import kotlinx.coroutines.launch
 
+private val TOPICS = listOf("News" to "news", "Sports" to "sports", "Comedy" to "comedy", "Talk" to "talk", "Tech" to "technology", "Business" to "business", "Education" to "education")
+
 @Composable
-fun RadioScreen(playerViewModel: PlayerViewModel?) {
-    val repository = remember { MusicCatalogRepository() }
+fun RadioScreen(player: PlayerViewModel) {
+    val settings by AppSettings.data.collectAsState()
+    val language = settings.contentLanguage
+    val scope = rememberCoroutineScope()
+    var topic by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var country by remember { mutableStateOf<Country?>(null) }
+    var stations by remember { mutableStateOf<List<Song>?>(null) }
+    var countries by remember { mutableStateOf<List<Country>>(emptyList()) }
+    var attempt by remember { mutableStateOf(0) }
+    var starting by remember { mutableStateOf(false) }
 
-    
-    var radioSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        if (radioSongs.isEmpty()) {
-            isLoading = true
-            // Fetch trending or a default playlist to act as the "Radio" starting point
-            val fetched = repository.search("trending music")
-            radioSongs = fetched
-            isLoading = false
-            
-            // Auto-play the first song in the radio station!
-            if (fetched.isNotEmpty()) {
-                playerViewModel?.playSong(fetched.first())
-            }
+    LaunchedEffect(Unit) { countries = RadioBrowserApi.getTopCountries(30) }
+    LaunchedEffect(topic, country, language, attempt) {
+        stations = null
+        stations = when {
+            country != null -> RadioBrowserApi.getStationsByCountryCode(country!!.isoCode, 40)
+            topic != null -> RadioBrowserApi.getStationsByTag(topic!!.second, 40)
+            language.radioKey != null -> RadioBrowserApi.getStationsByLanguage(language.radioKey, 40)
+            else -> RadioBrowserApi.getTopGlobalStations(40)
         }
     }
 
-    var selectedActionSong by remember { mutableStateOf<Song?>(null) }
-
-    if (selectedActionSong != null) {
-        SongActionDialog(
-            song = selectedActionSong!!,
-            isRadioOrBroadcast = true, // Everything here is radio
-            onDismiss = { selectedActionSong = null },
-            onPlay = {
-                playerViewModel?.playSong(selectedActionSong!!) // or playRadio
-            },
-            onLike = {
-                LibraryEngine.toggleLike(selectedActionSong!!)
-            }
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF080808))
-            .padding(16.dp)
+    LazyVerticalGrid(
+        GridCells.Adaptive(160.dp), Modifier.fillMaxSize().background(Colors.background),
+        contentPadding = PaddingValues(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 28.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text(
-            text = "Watermelon Radio",
-            color = Color.White,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        
-        Text(
-            text = "An endless algorithmic stream based on top hits.",
-            color = Color.Gray,
-            fontSize = 14.sp,
-            modifier = Modifier.padding(bottom = 24.dp)
-        )
-
-        if (isLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color(0xFFFF3B3B))
-            }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(radioSongs) { index, song ->
-                    RadioSongRow(
-                        song = song,
-                        onSongRightClick = { selectedActionSong = song },
-                        onClick = { playerViewModel?.playSong(song) }
-                    )
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                ScreenTitle("Radio") {
+                    // Never-ending hits, continued by autoplay.
+                    ActionButton("Play Watermelon Radio", icon = Icons.Default.PlayArrow, busy = starting) {
+                        starting = true
+                        scope.launch {
+                            val hits = MusicCatalogRepository().search("trending music")
+                            if (hits.isEmpty()) AppUi.say("No connection. Check your internet and try again.") else player.playSong(hits.first(), hits)
+                            starting = false
+                        }
+                    }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun RadioSongRow(song: Song, onSongRightClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-            .run {
-                if (onSongRightClick != null) {
-                    onClick(
-                        matcher = PointerMatcher.mouse(PointerButton.Secondary),
-                        onClick = onSongRightClick
-                    ).onClick(
-                        matcher = PointerMatcher.mouse(PointerButton.Primary),
-                        onClick = onClick
-                    )
-                } else {
-                    clickable(onClick = onClick)
-                }
-            },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box {
-            AsyncImage(
-                model = song.thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(8.dp))
-            )
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .background(Color.Black.copy(alpha = 0.3f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp)
+                if (country == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip(if (language.radioKey == null) "Top stations" else "In ${language.label}", topic == null) { topic = null }
+                    TOPICS.forEach { t -> Chip(t.first, topic == t) { topic = t } }
+                } else ActionButton("All countries", icon = Icons.Default.ArrowBack, kind = Kind.QUIET) { country = null }
+                Text(
+                    country?.let { "Top stations in ${it.name}" } ?: topic?.let { "${it.first} stations" } ?: if (language.radioKey == null) "Top stations worldwide" else "Top stations in ${language.label}",
+                    color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp)
                 )
             }
         }
-        Spacer(modifier = Modifier.width(16.dp))
-        Column {
-            Text(
-                text = song.title,
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = song.artist,
-                color = Color.Gray,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        val list = stations
+        if (list == null) item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
+        else if (list.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            EmptyNote(Icons.Default.Radio, "No stations found", "Check your internet, or pick another topic.") { ActionButton("Try again") { attempt++ } }
+        }
+        else items(list.distinctBy { it.id }, key = { it.id }) { s -> SongCard(s, live = true) { player.playRadio(s, list, isBroadcast = topic != null) } }
+        if (country == null && countries.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { Text("Browse by country", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp)) }
+            items(countries, key = { "c-" + it.isoCode }) { c ->
+                Row(Modifier.clip(RoundedCornerShape(14.dp)).background(Colors.card).clickable { topic = null; country = c }.padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Cover("https://flagcdn.com/w160/${c.isoCode.lowercase()}.png", 34.dp, CircleShape, Icons.Default.Public)
+                    Text(c.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

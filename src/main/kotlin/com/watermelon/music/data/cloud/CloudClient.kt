@@ -43,6 +43,7 @@ class CloudClient(root: String = DEFAULT_ROOT, private val tokens: TokenSource =
 
     suspend fun get(path: String) = send("GET", path, null)
     suspend fun post(path: String, body: JsonElement) = send("POST", path, body)
+    suspend fun put(path: String, body: JsonElement) = send("PUT", path, body)
     suspend fun patch(path: String, body: JsonElement) = send("PATCH", path, body)
     suspend fun delete(path: String) = send("DELETE", path, null)
 

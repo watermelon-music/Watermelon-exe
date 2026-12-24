@@ -11,6 +11,8 @@ object AudioPlayer {
     private var mediaPlayer: MediaPlayer? = null
     
     var onSongEnd: (() -> Unit)? = null
+    /** The file or station couldn't be played. */
+    var onFailed: ((Song) -> Unit)? = null
     
     private val _currentSong = MutableStateFlow<Song?>(null)
     val currentSong: StateFlow<Song?> = _currentSong.asStateFlow()
@@ -23,6 +25,9 @@ object AudioPlayer {
     
     private val _currentPositionMs = MutableStateFlow(0L)
     val currentPositionMs: StateFlow<Long> = _currentPositionMs.asStateFlow()
+
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
 
     private val _volume = MutableStateFlow(1f)
     val volume: StateFlow<Float> = _volume.asStateFlow()
@@ -40,9 +45,14 @@ object AudioPlayer {
     fun play(song: Song, audioUrl: String) {
         mediaPlayer?.stop()
         mediaPlayer?.dispose()
+        mediaPlayer = null
+        _isPlaying.value = false
+        _progress.value = 0f
+        _currentPositionMs.value = 0L
+        _durationMs.value = 0L
 
         try {
-            println("🍉 Playing direct URL: $audioUrl")
+            println("🍉 Playing ${song.title}")
             val media = Media(audioUrl)
             media.onError = Runnable {
                 println("🍉 Media Error: ${media.error?.message}")
@@ -52,8 +62,10 @@ object AudioPlayer {
                 volume = _volume.value.toDouble()
                 setOnError {
                     println("🍉 MediaPlayer Error: ${error?.message}")
+                    if (mediaPlayer === this) { _isPlaying.value = false; onFailed?.invoke(song) }
                 }
                 setOnReady {
+                    totalDuration?.toMillis()?.takeIf { it.isFinite() && it > 0 }?.let { _durationMs.value = it.toLong() }
                     play()
                     _isPlaying.value = true
                 }
@@ -75,7 +87,13 @@ object AudioPlayer {
         } catch (e: Exception) {
             println("🍉 AudioPlayer Exception: ${e.message}")
             e.printStackTrace()
+            onFailed?.invoke(song)
         }
+    }
+
+    fun pause() {
+        mediaPlayer?.pause()
+        _isPlaying.value = false
     }
 
     fun togglePlayPause() {

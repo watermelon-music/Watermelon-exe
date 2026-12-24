@@ -1,8 +1,8 @@
 package com.watermelon.music.navigation
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 sealed class Screen {
     object Splash : Screen()
@@ -14,10 +14,19 @@ sealed class Screen {
     object Search : Screen()
     object Profile : Screen()
     object Library : Screen()
+    object LikedSongs : Screen()
+    data class Playlist(val id: String) : Screen()
+    /** [url] is the artist's channel when it is known; otherwise the artist is found by name. */
+    data class Artist(val name: String, val url: String? = null) : Screen()
+    object Downloads : Screen()
+    object Leaderboard : Screen()
     object Radio : Screen()
     object Premium : Screen()
     object Stats : Screen()
     object Recap : Screen()
+    object Settings : Screen()
+
+    val isAuth get() = this is Splash || this is Login || this is Register || this is ForgotPassword || this is EmailVerification
 }
 
 class NavController(initialScreen: Screen) {
@@ -28,30 +37,24 @@ class NavController(initialScreen: Screen) {
     private val forwardStack = mutableListOf<Screen>()
 
     fun navigate(screen: Screen) {
-        if (currentScreen != screen) {
-            backStack.add(currentScreen)
-            forwardStack.clear()
-            currentScreen = screen
-        }
+        if (currentScreen == screen) return
+        // Signing in or out starts fresh: "back" must not lead to the other side.
+        if (currentScreen.isAuth != screen.isAuth) backStack.clear() else backStack.add(currentScreen)
+        forwardStack.clear()
+        currentScreen = screen
     }
 
     fun popBackStack(): Boolean {
-        return if (backStack.isNotEmpty()) {
-            forwardStack.add(currentScreen)
-            currentScreen = backStack.removeLast()
-            true
-        } else {
-            false
-        }
+        val back = backStack.removeLastOrNull() ?: return false
+        forwardStack.add(currentScreen)
+        currentScreen = back
+        return true
     }
-    
+
     fun goForward(): Boolean {
-        return if (forwardStack.isNotEmpty()) {
-            backStack.add(currentScreen)
-            currentScreen = forwardStack.removeLast()
-            true
-        } else {
-            false
-        }
+        val next = forwardStack.removeLastOrNull() ?: return false
+        backStack.add(currentScreen)
+        currentScreen = next
+        return true
     }
 }

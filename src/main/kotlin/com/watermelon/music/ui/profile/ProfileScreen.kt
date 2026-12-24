@@ -28,6 +28,7 @@ import coil3.compose.AsyncImage
 import com.watermelon.music.data.AuthRepository
 import com.watermelon.music.navigation.NavController
 import com.watermelon.music.navigation.Screen
+import com.watermelon.music.ui.components.typing
 import kotlinx.coroutines.launch
 
 @Composable
@@ -338,16 +339,16 @@ fun ProfileScreen(navController: NavController) {
                     Column(modifier = Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text("Edit Profile", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         OutlinedTextField(value = editDisplayName, onValueChange = { editDisplayName = it },
-                            label = { Text("Display Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Display Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().typing(),
                             colors = TextFieldDefaults.outlinedTextFieldColors(textColor = Color.White,
                                 focusedBorderColor = Color(0xFFDC2626), focusedLabelColor = Color(0xFFDC2626), cursorColor = Color(0xFFDC2626)))
                         OutlinedTextField(value = editUsername, onValueChange = { editUsername = it },
-                            label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().typing(),
                             leadingIcon = { Text("@", color = Color.Gray, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp)) },
                             colors = TextFieldDefaults.outlinedTextFieldColors(textColor = Color.White,
                                 focusedBorderColor = Color(0xFFDC2626), focusedLabelColor = Color(0xFFDC2626), cursorColor = Color(0xFFDC2626)))
                         OutlinedTextField(value = editAvatarUrl, onValueChange = { editAvatarUrl = it },
-                            label = { Text("Avatar URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Avatar URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().typing(),
                             colors = TextFieldDefaults.outlinedTextFieldColors(textColor = Color.White,
                                 focusedBorderColor = Color(0xFFDC2626), focusedLabelColor = Color(0xFFDC2626), cursorColor = Color(0xFFDC2626)))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

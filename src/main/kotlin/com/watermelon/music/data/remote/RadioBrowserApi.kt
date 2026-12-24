@@ -108,6 +108,16 @@ object RadioBrowserApi {
         executeStationRequest(request).take(limit)
     }
 
+    suspend fun getStationsByLanguage(language: String, limit: Int = 20): List<Song> = stations("bylanguageexact", language, limit)
+
+    /** Stations whose name contains [name]. */
+    suspend fun searchStations(name: String, limit: Int = 20): List<Song> = stations("byname", name, limit)
+
+    private suspend fun stations(by: String, value: String, limit: Int): List<Song> = withContext(Dispatchers.IO) {
+        val encoded = java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+        executeStationRequest(Request.Builder().url("$BASE_URL/stations/$by/$encoded?limit=${limit * 3}&order=votes&reverse=true&hidebroken=true").build()).take(limit)
+    }
+
     private fun executeStationRequest(request: Request): List<Song> {
         try {
             client.newCall(request).execute().use { response ->

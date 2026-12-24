@@ -10,7 +10,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 class MusicCatalogRepository {
     private val youtube by lazy { ServiceList.YouTube }
 
-    suspend fun search(query: String): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, limit: Int = 15): List<Song> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         try {
             LocalAudioExtractor.ensureNewPipeInitialized()
@@ -22,10 +22,12 @@ class MusicCatalogRepository {
             
             extractor.initialPage.items
                 .filterIsInstance<StreamInfoItem>()
-                .take(15) // Limit to save memory
+                .take(limit)
                 .map { it.toSong() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
+            println("Search failed: ${e.message}")
             emptyList()
         }
     }
@@ -66,7 +68,7 @@ class MusicCatalogRepository {
         return Song(
             id = videoId,
             title = name ?: "Unknown Title",
-            artist = uploaderName ?: "Unknown Artist",
+            artist = uploaderName?.removeSuffix(" - Topic") ?: "Unknown Artist",
             thumbnail = thumbUrl,
             duration = formattedDuration
         )

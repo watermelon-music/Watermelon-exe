@@ -1,170 +1,52 @@
 package com.watermelon.music.ui.premium
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.Button
-import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.watermelon.music.data.PremiumManager
-import com.watermelon.music.navigation.NavController
+import com.watermelon.music.data.AuthRepository
+import com.watermelon.music.data.GamificationEngine
+import com.watermelon.music.data.social.attempt
+import com.watermelon.music.data.social.friendly
+import com.watermelon.music.ui.components.*
 
+/** The user's real plan. Premium can't be bought yet, the same as on the phone. */
 @Composable
-fun PremiumScreen(navController: NavController) {
-    val isPremium by PremiumManager.isPremium.collectAsState()
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF000000))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clickable { navController.popBackStack() }
-                )
-                Spacer(modifier = Modifier.width(16.dp))
+fun PremiumScreen() {
+    var plan by remember { mutableStateOf<Result<String?>?>(null) }
+    LaunchedEffect(Unit) { plan = attempt { AuthRepository().fetchProfile().plan } }
+    Box(Modifier.fillMaxSize().background(Colors.background).padding(28.dp), Alignment.Center) {
+        val p = plan
+        when {
+            p == null -> Loading()
+            p.isFailure -> EmptyNote(Icons.Default.WorkspacePremium, "Couldn't load your plan", friendly(p.exceptionOrNull()!!))
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val premium = GamificationEngine.isPremium(p.getOrNull())
+                Icon(Icons.Default.WorkspacePremium, null, tint = Color(0xFFFFC93C), modifier = Modifier.size(84.dp))
+                Text(if (premium) "You have ${GamificationEngine.planDisplayLabel(p.getOrNull())}" else "Watermelon Premium", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
-                    text = "Watermelon Premium",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
+                    if (premium) "Thank you for supporting Watermelon." else "Coming soon. Until then, everything in the Windows app is free, without ads.",
+                    color = Colors.muted, fontSize = 16.sp, textAlign = TextAlign.Center
                 )
-            }
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            Icon(
-                imageVector = Icons.Default.WorkspacePremium,
-                contentDescription = "Premium",
-                tint = Color(0xFFFFD700), // Gold
-                modifier = Modifier.size(120.dp)
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = if (isPremium) "You are a Premium Member!" else "Upgrade to Premium",
-                color = Color.White,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = if (isPremium) "Enjoy your ad-free experience." else "Remove all ads and enjoy uninterrupted music, radio, and podcasts.",
-                color = Color.Gray,
-                fontSize = 18.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 32.dp)
-            )
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            if (!isPremium) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(0.6f),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    PremiumFeatureRow("Ad-free listening across all sections")
-                    PremiumFeatureRow("High quality audio streaming")
-                    PremiumFeatureRow("Offline playback support")
-                }
-
-                Spacer(modifier = Modifier.height(48.dp))
-
-                Button(
-                    onClick = { PremiumManager.purchasePremium() },
-                    colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFFF6070A)),
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth(0.6f)
-                        .height(56.dp)
-                ) {
-                    Text(
-                        text = "Purchase Premium ($9.99/mo)",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF1A1A1A))
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "Active",
-                            tint = Color.Green,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "Premium Subscription Active",
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                Spacer(Modifier.height(10.dp))
+                listOf("Music without ads", "High quality sound", "Downloads for listening offline").forEach {
+                    Row(Modifier.width(320.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CheckCircle, null, tint = Colors.green, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
+                        Text(it, color = Color.White, fontSize = 15.sp)
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-fun PremiumFeatureRow(text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            imageVector = Icons.Default.CheckCircle,
-            contentDescription = "Included",
-            tint = Color(0xFFFFD700),
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(16.dp))
-        Text(
-            text = text,
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Medium
-        )
     }
 }

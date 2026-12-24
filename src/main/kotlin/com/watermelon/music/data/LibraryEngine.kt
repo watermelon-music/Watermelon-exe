@@ -3,6 +3,9 @@ package com.watermelon.music.data
 import com.watermelon.music.data.cloud.CloudLibrary
 import com.watermelon.music.data.cloud.PendingLikes
 import com.watermelon.music.data.listening.ListeningTracker
+import com.watermelon.music.data.social.BlendEngine
+import com.watermelon.music.data.social.SocialEngine
+import com.watermelon.music.domain.model.PlaylistSource
 import com.watermelon.music.domain.model.Song
 import io.github.jan.supabase.gotrue.SessionStatus
 import io.github.jan.supabase.gotrue.auth
@@ -28,7 +31,17 @@ import kotlinx.serialization.json.Json
 import java.util.UUID
 
 @Serializable
-data class Playlist(val id: String, val name: String, val songs: List<Song> = emptyList())
+data class Playlist(
+    val id: String, val name: String, val songs: List<Song> = emptyList(),
+    val description: String? = null, val coverUrl: String? = null,
+    val source: PlaylistSource = PlaylistSource.CREATED, val sourceUrl: String? = null,
+    /** Friends with the invite can add and remove songs. */
+    val isCollaborative: Boolean = false,
+    /** Invite code; only the owner has it. */
+    val collabCode: String? = null,
+    /** A friend's playlist this user collaborates on. */
+    val isSharedWithMe: Boolean = false
+)
 
 @Serializable
 data class LibraryData(
@@ -50,9 +63,10 @@ fun signedInUser(): Flow<String?> = SupabaseModule.client.auth.sessionStatus
  * the phone uses too. When the server can't be reached, the copy here stays as it is.
  */
 object LibraryEngine {
+    private const val LIMIT = "You can create up to ${PlaylistSource.CREATED_LIMIT} playlists (Blends count too). Imported playlists are unlimited."
     private const val EVERY = 15 * 60 * 1000L
     private const val MIN_GAP = 20_000L
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
     private val authRepo = AuthRepository()
     private val cloud = CloudLibrary()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -71,7 +85,8 @@ object LibraryEngine {
         scope.launch {
             signedInUser().collectLatest { uid ->
                 switchTo(uid)
-                if (uid != null) while (true) { sync(); delay(EVERY) }
+                SocialEngine.clear()
+                if (uid != null) while (true) { sync(); SocialEngine.refresh(); BlendEngine.sync(); delay(EVERY) }
             }
         }
     }
@@ -82,7 +97,8 @@ object LibraryEngine {
         owner = uid
     }
 
-    private suspend fun sync() = syncing.withLock {
+    /** Loads everything from the server and waits for it. */
+    suspend fun sync() = syncing.withLock {
         val uid = owner ?: return@withLock
         lastSync = System.currentTimeMillis()
         try {
@@ -142,10 +158,33 @@ object LibraryEngine {
         authRepo.saveFavoriteBroadcasts(_library.value.likedBroadcasts)
     }
 
-    fun createPlaylist(name: String) {
-        val id = UUID.randomUUID().toString()
-        playlists("The playlist wasn't created", { listOf(Playlist(id, name)) + it }) { cloud.create(id, name) }
+    /** Created playlists and Blends share one limit; imports and friends' playlists are unlimited. */
+    fun createdCount() = _library.value.playlists.count { it.source.countsTowardLimit && !it.isSharedWithMe }
+    fun atLimit() = createdCount() >= PlaylistSource.CREATED_LIMIT
+
+    fun createPlaylist(name: String, firstSong: Song? = null) {
+        if (atLimit()) { _problem.value = LIMIT; return }
+        val made = Playlist(UUID.randomUUID().toString(), name.trim(), listOfNotNull(firstSong))
+        playlists("The playlist wasn't created", { listOf(made) + it }) { cloud.create(made) }
     }
+
+    /** Saves a complete playlist (an import or a Blend) and waits until the server has it. */
+    suspend fun savePlaylist(made: Playlist) {
+        cloud.create(made)
+        change { it.copy(playlists = listOf(made) + it.playlists) }
+        sync()
+    }
+
+    suspend fun replaceSongs(playlistId: String, songs: List<Song>) {
+        cloud.replaceSongs(playlistId, songs)
+        change { l -> l.copy(playlists = l.playlists.map { if (it.id == playlistId) it.copy(songs = songs) else it }) }
+    }
+
+    fun rename(playlistId: String, name: String, description: String?) = playlists("The name wasn't changed", { all ->
+        all.map { if (it.id == playlistId) it.copy(name = name, description = description) else it }
+    }) { cloud.edit(playlistId, name, description) }
+
+    fun clearProblem() { _problem.value = null }
 
     fun addSongToPlaylist(playlistId: String, song: Song) = playlists("The song wasn't added", { all ->
         all.map { p -> if (p.id == playlistId && p.songs.none { it.id == song.id }) p.copy(songs = p.songs + song) else p }

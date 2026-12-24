@@ -1,279 +1,276 @@
 package com.watermelon.music.ui.player
 
+import com.watermelon.music.data.AppSettings
+import com.watermelon.music.data.LibraryEngine
+import com.watermelon.music.data.audio.SongFiles
+import com.watermelon.music.data.listening.ListeningTracker
+import com.watermelon.music.data.lyrics.LyricsRepository
+import com.watermelon.music.data.queue.UpNext
+import com.watermelon.music.data.social.attempt
+import com.watermelon.music.data.social.friendly
+import com.watermelon.music.domain.model.Lyrics
 import com.watermelon.music.domain.model.Song
 import com.watermelon.music.player.AudioPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.StreamExtractor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.watermelon.music.data.repository.MusicCatalogRepository
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
+import kotlinx.coroutines.launch
 
-data class LyricLine(
-    val timeSeconds: Float,
-    val text: String
-)
+enum class RepeatMode { OFF, ALL, ONE }
+
+/** Lyrics of the current song: null [lyrics] with [loading] false means none were found. */
+data class LyricsState(val songId: String? = null, val loading: Boolean = false, val lyrics: Lyrics? = null)
 
 class PlayerViewModel {
-    private val client = OkHttpClient()
-    private val scope = CoroutineScope(Dispatchers.Main)
-    
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val upNext = UpNext()
+    private val lyricsRepository = LyricsRepository()
+
     val currentSong = AudioPlayer.currentSong
     val isPlaying = AudioPlayer.isPlaying
     val progress = AudioPlayer.progress
     val currentPositionMs = AudioPlayer.currentPositionMs
+    val durationMs = AudioPlayer.durationMs
     val volume = AudioPlayer.volume
-    
-    val library = com.watermelon.music.data.LibraryEngine.library
+    val library = LibraryEngine.library
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    private val repository = MusicCatalogRepository()
-    
+    /** The song that was asked for and is being fetched. */
+    private val _preparing = MutableStateFlow<Song?>(null)
+    val preparing: StateFlow<Song?> = _preparing.asStateFlow()
+
     private val _recommendedSongs = MutableStateFlow<List<Song>>(emptyList())
     val recommendedSongs: StateFlow<List<Song>> = _recommendedSongs.asStateFlow()
-    
-    private val _currentLyrics = MutableStateFlow<List<LyricLine>>(emptyList())
-    val currentLyrics: StateFlow<List<LyricLine>> = _currentLyrics.asStateFlow()
 
-    // Queue logic
+    private val _lyrics = MutableStateFlow(LyricsState())
+    val lyrics: StateFlow<LyricsState> = _lyrics.asStateFlow()
+
     private val _currentQueue = MutableStateFlow<List<Song>>(emptyList())
     val currentQueue: StateFlow<List<Song>> = _currentQueue.asStateFlow()
-    
-    // Type tracking for liking
-    private val _currentType = MutableStateFlow("song") // "song", "radio", or "broadcast"
+
+    private val _currentIndex = MutableStateFlow(-1)
+    val currentIndex: StateFlow<Int> = _currentIndex.asStateFlow()
+
+    /** "song", "radio" or "broadcast". */
+    private val _currentType = MutableStateFlow("song")
     val currentType: StateFlow<String> = _currentType.asStateFlow()
 
     private val _isShuffle = MutableStateFlow(false)
     val isShuffle: StateFlow<Boolean> = _isShuffle.asStateFlow()
 
-    private val _isLooping = MutableStateFlow(false)
-    val isLooping: StateFlow<Boolean> = _isLooping.asStateFlow()
+    private val _repeat = MutableStateFlow(RepeatMode.OFF)
+    val repeat: StateFlow<RepeatMode> = _repeat.asStateFlow()
 
-    private var currentIndex = -1
-    private var loading: kotlinx.coroutines.Job? = null
-    private var shuffledIndices: List<Int> = emptyList()
-    
+    /** When the sleep timer stops the music, or null. */
+    private val _sleepAt = MutableStateFlow<Long?>(null)
+    val sleepAt: StateFlow<Long?> = _sleepAt.asStateFlow()
+
+    /** Something the user should know, e.g. a song that couldn't be played. */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+    fun clearMessage() { _message.value = null }
+
+    private var loading: Job? = null
+    private var extras: Job? = null
+    private var sleeping: Job? = null
+    private var failures = 0
+    /** The order before shuffling. */
+    private var original: List<Song> = emptyList()
 
     init {
-        AudioPlayer.onSongEnd = {
-            if (_isLooping.value) {
-                // Play same song again
-                val current = currentSong.value
-                if (current != null) {
-                    if (current.duration == "LIVE") playRadio(current, _currentQueue.value)
-                    else playSong(current, _currentQueue.value)
-                }
-            } else {
-                playNext()
-            }
-        }
+        AudioPlayer.setVolume(AppSettings.value.volume)
+        AudioPlayer.onSongEnd = { scope.launch { ended() } }
+        AudioPlayer.onFailed = { song -> scope.launch { failed(song, "Couldn't play ${song.title}") } }
+    }
+
+    private fun ended() {
+        if (_repeat.value == RepeatMode.ONE) start(_currentIndex.value) else playNext(auto = true)
+    }
+
+    private fun failed(song: Song, why: String) {
+        _message.value = why
+        // Go on with the next song, but don't run through the whole queue when nothing works.
+        if (_currentType.value == "song" && ++failures <= 2 && _currentQueue.value.getOrNull(_currentIndex.value)?.id == song.id) playNext(auto = true)
     }
 
     fun playSong(song: Song, queue: List<Song> = emptyList()) {
+        failures = 0
         _currentType.value = "song"
-        if (queue != _currentQueue.value) {
-            _currentQueue.value = queue
-            if (_isShuffle.value) {
-                shuffledIndices = queue.indices.shuffled()
-            }
-        }
-        currentIndex = queue.indexOf(song)
-        
-        
-        // Only the newest choice may start playing.
-        loading?.cancel()
-        loading = scope.launch {
-            _isLoading.value = true
-            // Fetch recommendations asynchronously
-            launch(Dispatchers.IO) {
-                try {
-                    val results = repository.search("${song.artist} top songs").filter { it.id != song.id }
-                    _recommendedSongs.value = results.take(7)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-            
-            // Fetch lyrics from LRCLIB
-            launch(Dispatchers.IO) {
-                try {
-                    val url = "https://lrclib.net/api/get?track_name=${java.net.URLEncoder.encode(song.title, "UTF-8")}&artist_name=${java.net.URLEncoder.encode(song.artist, "UTF-8")}"
-                    val request = Request.Builder().url(url).build()
-                    val response = client.newCall(request).execute()
-                    if (response.isSuccessful) {
-                        val body = response.body?.string()
-                        if (body != null) {
-                            val json = JSONObject(body)
-                            val syncedLyrics = json.optString("syncedLyrics", "")
-                            if (syncedLyrics.isNotBlank()) {
-                                val lines = syncedLyrics.lines().mapNotNull { line ->
-                                    // Parse format like [00:19.67] We're no strangers to love
-                                    val match = Regex("\\[(\\d+):(\\d+\\.\\d+)\\](.*)").find(line)
-                                    if (match != null) {
-                                        val min = match.groupValues[1].toInt()
-                                        val sec = match.groupValues[2].toFloat()
-                                        val text = match.groupValues[3].trim()
-                                        LyricLine((min * 60) + sec, text)
-                                    } else null
-                                }
-                                _currentLyrics.value = lines
-                            } else {
-                                val plainLyrics = json.optString("plainLyrics", "")
-                                if (plainLyrics.isNotBlank()) {
-                                    val durationStr = song.duration ?: "0:0"
-                                    val durParts = durationStr.split(":")
-                                    val durSecs = if (durParts.size == 2) (durParts[0].toIntOrNull() ?: 0) * 60 + (durParts[1].toIntOrNull() ?: 0) else 180
-                                    
-                                    val lines = plainLyrics.lines().filter { it.isNotBlank() }
-                                    val timePerLine = (durSecs.toFloat() / lines.size).coerceAtLeast(1f)
-                                    _currentLyrics.value = lines.mapIndexed { index, text -> 
-                                        LyricLine(index * timePerLine, text)
-                                    }
-                                } else {
-                                    _currentLyrics.value = emptyList()
-                                }
-                            }
-                        }
-                    } else {
-                        _currentLyrics.value = emptyList()
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    _currentLyrics.value = emptyList()
-                }
-            }
-            
-            val audioUrl = try {
-                com.watermelon.music.data.remote.youtube.LocalAudioExtractor.extractAudioUrl(youtubeId(song))
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                e.printStackTrace()
-                null
-            }
-
-            _isLoading.value = false
-            
-            if (audioUrl != null) {
-                AudioPlayer.play(song, audioUrl)
-                com.watermelon.music.data.listening.ListeningTracker.track(song)
-            }
-        }
+        setQueue(song, queue.filter { it.duration != "LIVE" }.ifEmpty { listOf(song) })
     }
-
-    /** Songs imported from Spotify have no YouTube id: find them by name, like the phone does. */
-    private suspend fun youtubeId(song: Song): String {
-        if (!song.id.startsWith("sp_")) return song.id
-        foundIds[song.id]?.let { return it }
-        val match = withContext(Dispatchers.IO) { repository.search("${song.title} ${song.artist}") }.firstOrNull()
-            ?: throw IllegalStateException("No match found for ${song.title}")
-        foundIds[song.id] = match.id
-        return match.id
-    }
-    private val foundIds = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun playRadio(station: Song, queue: List<Song> = emptyList(), isBroadcast: Boolean = false) {
         _currentType.value = if (isBroadcast) "broadcast" else "radio"
-        if (queue != _currentQueue.value) {
-            _currentQueue.value = queue
-            if (_isShuffle.value) {
-                shuffledIndices = queue.indices.shuffled()
-            }
-        }
-        currentIndex = queue.indexOf(station)
-        
-        
-        // Only the newest choice may start playing.
-        loading?.cancel()
-        loading = scope.launch {
-            _isLoading.value = true
-            
-            val audioUrl = station.streamUrl?.takeIf { it.isNotBlank() } ?: station.id
-            com.watermelon.music.data.listening.ListeningTracker.stop()
-            _isLoading.value = false
-            AudioPlayer.play(station, audioUrl)
+        setQueue(station, queue.ifEmpty { listOf(station) })
+    }
+
+    private fun setQueue(song: Song, queue: List<Song>) {
+        val songs = if (queue.any { it.id == song.id }) queue.distinctBy { it.id } else listOf(song) + queue.distinctBy { it.id }
+        original = songs
+        val at = songs.indexOfFirst { it.id == song.id }
+        if (_isShuffle.value) {
+            _currentQueue.value = listOf(songs[at]) + (songs - songs[at]).shuffled()
+            start(0)
+        } else {
+            _currentQueue.value = songs
+            start(at)
         }
     }
 
-    fun playNext() {
-        val queue = _currentQueue.value
-        if (queue.isEmpty() || currentIndex == -1) return
-        
-        val nextIndex = if (_isShuffle.value) {
-            val sIdx = shuffledIndices.indexOf(currentIndex)
-            if (sIdx != -1 && sIdx < shuffledIndices.size - 1) shuffledIndices[sIdx + 1] else return
-        } else {
-            if (currentIndex < queue.size - 1) currentIndex + 1 else return
+    /** Plays the queue's song number [index]. Only the newest choice may start playing. */
+    private fun start(index: Int) {
+        val song = _currentQueue.value.getOrNull(index) ?: return
+        _currentIndex.value = index
+        loading?.cancel()
+        extras?.cancel()
+        if (_currentType.value != "song") {
+            ListeningTracker.stop()
+            _isLoading.value = false
+            _preparing.value = null
+            _lyrics.value = LyricsState(song.id)
+            _recommendedSongs.value = emptyList()
+            AudioPlayer.play(song, song.streamUrl?.takeIf { it.isNotBlank() } ?: song.id)
+            return
         }
-        
-        val nextSong = queue[nextIndex]
-        if (nextSong.duration == "LIVE") {
-            playRadio(nextSong, queue)
-        } else {
-            playSong(nextSong, queue)
+        _isLoading.value = true
+        _preparing.value = song
+        loading = scope.launch {
+            val file = attempt { SongFiles.get(song) }
+            _isLoading.value = false
+            _preparing.value = null
+            file.onSuccess {
+                AudioPlayer.play(song, it.toURI().toString())
+                ListeningTracker.track(song)
+                failures = 0
+            }.onFailure { failed(song, "${song.title}: ${friendly(it)}") }
+        }
+        extras = scope.launch {
+            launch { loadLyrics(song) }
+            launch { extendQueue(song) }
+        }
+    }
+
+    private suspend fun loadLyrics(song: Song) {
+        _lyrics.value = LyricsState(song.id, loading = true)
+        _lyrics.value = LyricsState(song.id, lyrics = lyricsRepository.getLyrics(song.artist, song.title).getOrNull())
+    }
+
+    fun reloadLyrics() {
+        val song = currentSong.value ?: return
+        if (_currentType.value == "song") scope.launch { loadLyrics(song) }
+    }
+
+    /** Recommendations for this song; with autoplay on they also continue a queue that is about to end. */
+    private suspend fun extendQueue(song: Song) {
+        _recommendedSongs.value = emptyList()
+        val found = attempt { upNext.find(song, _currentQueue.value.map { it.id }.toSet(), 12) }.getOrDefault(emptyList())
+        _recommendedSongs.value = found
+        val left = _currentQueue.value.size - 1 - _currentIndex.value
+        if (AppSettings.value.autoplay && _repeat.value == RepeatMode.OFF && left < 3) {
+            val fresh = found.filter { f -> _currentQueue.value.none { it.id == f.id } }.take(8)
+            _currentQueue.value += fresh
+            original = original + fresh
+        }
+        // Fetch the next song early, so it starts without a wait.
+        delay(4000)
+        _currentQueue.value.getOrNull(_currentIndex.value + 1)?.let { next -> attempt { SongFiles.get(next) } }
+    }
+
+    fun playNext() = playNext(auto = false)
+
+    private fun playNext(auto: Boolean) {
+        val next = _currentIndex.value + 1
+        when {
+            next < _currentQueue.value.size -> start(next)
+            _repeat.value == RepeatMode.ALL && _currentQueue.value.isNotEmpty() -> start(0)
+            !auto -> _message.value = "This is the last song in the queue"
         }
     }
 
     fun playPrevious() {
-        val queue = _currentQueue.value
-        if (queue.isEmpty() || currentIndex == -1) return
-        
-        val prevIndex = if (_isShuffle.value) {
-            val sIdx = shuffledIndices.indexOf(currentIndex)
-            if (sIdx > 0) shuffledIndices[sIdx - 1] else return
-        } else {
-            if (currentIndex > 0) currentIndex - 1 else return
-        }
-        
-        val prevSong = queue[prevIndex]
-        if (prevSong.duration == "LIVE") {
-            playRadio(prevSong, queue)
-        } else {
-            playSong(prevSong, queue)
-        }
+        // Like other players: a few seconds in, "previous" goes back to the start of this song.
+        if (currentPositionMs.value > 5000 && _currentType.value == "song") AudioPlayer.seek(0f)
+        else if (_currentIndex.value > 0) start(_currentIndex.value - 1)
+        else AudioPlayer.seek(0f)
     }
-    
+
+    fun playAt(index: Int) = start(index)
+
+    fun playAfterCurrent(song: Song) = insert(song, _currentIndex.value + 1)
+    fun addToQueue(song: Song) = insert(song, _currentQueue.value.size)
+
+    private fun insert(song: Song, index: Int) {
+        if (currentSong.value == null || _currentType.value != "song") { playSong(song); return }
+        val current = _currentQueue.value.getOrNull(_currentIndex.value)
+        if (current?.id == song.id) return
+        val before = _currentQueue.value.take(index).count { it.id == song.id }
+        val rest = _currentQueue.value.filter { it.id != song.id }
+        val at = (index - before).coerceIn(0, rest.size)
+        _currentQueue.value = rest.take(at) + song + rest.drop(at)
+        original = original.filter { it.id != song.id } + song
+        _currentIndex.value = _currentQueue.value.indexOfFirst { it.id == current?.id }
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index == _currentIndex.value) return
+        val gone = _currentQueue.value.getOrNull(index) ?: return
+        _currentQueue.value = _currentQueue.value.filterIndexed { i, _ -> i != index }
+        original = original.filter { it.id != gone.id }
+        if (index < _currentIndex.value) _currentIndex.value -= 1
+    }
+
+    /** Mixes the songs still to come; turning it off puts them back in order. */
     fun toggleShuffle() {
         _isShuffle.value = !_isShuffle.value
+        val queue = _currentQueue.value
+        val at = _currentIndex.value
+        val current = queue.getOrNull(at) ?: return
         if (_isShuffle.value) {
-            shuffledIndices = _currentQueue.value.indices.shuffled()
+            original = queue
+            _currentQueue.value = queue.take(at + 1) + queue.drop(at + 1).shuffled()
+        } else {
+            _currentQueue.value = original.ifEmpty { queue }
+            _currentIndex.value = _currentQueue.value.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
         }
     }
-    
-    fun toggleLoop() {
-        _isLooping.value = !_isLooping.value
+
+    fun cycleRepeat() { _repeat.value = RepeatMode.entries[(_repeat.value.ordinal + 1) % RepeatMode.entries.size] }
+
+    /** Pauses the music after [minutes]; null turns the timer off. */
+    fun setSleepTimer(minutes: Int?) {
+        sleeping?.cancel()
+        _sleepAt.value = minutes?.let { System.currentTimeMillis() + it * 60_000L }
+        val at = _sleepAt.value ?: return
+        sleeping = scope.launch {
+            while (System.currentTimeMillis() < at) delay(1000)
+            AudioPlayer.pause()
+            _sleepAt.value = null
+            _message.value = "Sleep timer: music paused"
+        }
     }
 
     fun setVolume(vol: Float) {
         AudioPlayer.setVolume(vol)
+        AppSettings.change { it.copy(volume = AudioPlayer.volume.value) }
     }
 
-    fun seek(fraction: Float) {
-        AudioPlayer.seek(fraction)
-    }
+    fun seek(fraction: Float) = AudioPlayer.seek(fraction)
 
     fun toggleLike() {
-        val song = currentSong.value
-        if (song != null) {
-            when (_currentType.value) {
-                "radio" -> com.watermelon.music.data.LibraryEngine.toggleLikeRadio(song)
-                "broadcast" -> com.watermelon.music.data.LibraryEngine.toggleLikeBroadcast(song)
-                else -> com.watermelon.music.data.LibraryEngine.toggleLike(song)
-            }
+        val song = currentSong.value ?: return
+        when (_currentType.value) {
+            "radio" -> LibraryEngine.toggleLikeRadio(song)
+            "broadcast" -> LibraryEngine.toggleLikeBroadcast(song)
+            else -> LibraryEngine.toggleLike(song)
         }
     }
 
-    fun togglePlayPause() {
-        AudioPlayer.togglePlayPause()
-    }
+    fun togglePlayPause() = AudioPlayer.togglePlayPause()
 }

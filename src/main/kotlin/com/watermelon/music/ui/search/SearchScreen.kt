@@ -3,14 +3,16 @@ package com.watermelon.music.ui.search
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.*
+import androidx.compose.material.Icon
+import androidx.compose.material.Text
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,143 +21,90 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.watermelon.music.domain.model.Category
-import com.watermelon.music.domain.model.HOME_CATEGORIES
+import com.watermelon.music.data.AppSettings
+import com.watermelon.music.data.remote.RadioBrowserApi
+import com.watermelon.music.data.repository.Artist
+import com.watermelon.music.data.repository.ArtistCatalog
+import com.watermelon.music.data.repository.MusicCatalogRepository
+import com.watermelon.music.data.social.attempt
+import com.watermelon.music.domain.importer.PlaylistLinks
+import com.watermelon.music.domain.model.Song
+import com.watermelon.music.navigation.NavController
+import com.watermelon.music.navigation.Screen
+import com.watermelon.music.ui.components.*
+import com.watermelon.music.ui.home.ArtistBubble
+import com.watermelon.music.ui.home.SongCard
+import com.watermelon.music.ui.library.Chip
 import com.watermelon.music.ui.player.PlayerViewModel
-import com.watermelon.music.ui.home.ModernSongCard
-import com.watermelon.music.ui.home.BroadcastCard
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+
+private data class Results(val songs: List<Song> = emptyList(), val artists: List<Artist> = emptyList(), val stations: List<Song> = emptyList())
 
 @Composable
-fun SearchScreen(playerViewModel: PlayerViewModel?, searchQuery: String = "") {
-    val viewModel = remember { SearchViewModel() }
-    var selectedFilter by remember { mutableStateOf("Music") }
-    val filters = listOf("Music", "Radio & Broadcast")
+fun SearchScreen(player: PlayerViewModel, nav: NavController, query: String, onQuery: (String) -> Unit) {
+    val catalog = remember { MusicCatalogRepository() }
+    val settings by AppSettings.data.collectAsState()
+    var tab by remember { mutableStateOf(0) }
+    var results by remember { mutableStateOf<Results?>(null) }
+    val text = query.trim()
 
-    LaunchedEffect(searchQuery) {
-        viewModel.search(searchQuery)
+    LaunchedEffect(text) {
+        results = null
+        if (text.isEmpty()) return@LaunchedEffect
+        delay(450) // wait until typing stops
+        results = coroutineScope {
+            val songs = async { catalog.search(text, 30) }
+            val artists = async { attempt { ArtistCatalog.search(text).take(12) }.getOrDefault(emptyList()) }
+            val stations = async { RadioBrowserApi.searchStations(text, 20) }
+            Results(songs.await(), artists.await(), stations.await())
+        }
+        AppSettings.change { s -> s.copy(recentSearches = (listOf(text) + s.recentSearches.filter { !text.startsWith(it, true) && !it.equals(text, true) }).take(10)) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0F0F0F))
-            .padding(24.dp)
-    ) {
-
-        // Filters
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            filters.forEach { filter ->
-                val isSelected = selectedFilter == filter
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (isSelected) Color(0xFFFF4040) else Color(0xFF1E1E1E))
-                        .clickable { selectedFilter = filter }
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = filter,
-                        color = if (isSelected) Color.White else Color.LightGray,
-                        fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        if (searchQuery.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "Type to search for music, radio, and more...",
-                    color = Color.Gray,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        } else {
-            // Search Results area
-            Text(
-                text = "Results for \"$searchQuery\"",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
-            
-            if (viewModel.isLoading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color(0xFFFF4040))
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    val showMusic = selectedFilter == "Music"
-                    val showRadio = selectedFilter == "Radio & Broadcast"
-
-                    if (showMusic && viewModel.musicResults.isNotEmpty()) {
-                        items(viewModel.musicResults) { song ->
-                            ModernSongCard(
-                                song = song,
-                                onClick = { playerViewModel?.playSong(song, viewModel.musicResults) }
-                            )
-                        }
-                    }
-
-                    if (showRadio && viewModel.radioResults.isNotEmpty()) {
-                        items(viewModel.radioResults) { song ->
-                            BroadcastCard(
-                                song = song,
-                                onClick = { playerViewModel?.playRadio(song, viewModel.radioResults, isBroadcast = true) }
-                            )
+    Column(Modifier.fillMaxSize().background(Colors.background).padding(start = 28.dp, end = 28.dp, top = 24.dp)) {
+        if (text.isEmpty()) {
+            if (settings.recentSearches.isEmpty()) EmptyNote(Icons.Default.Search, "Find your music", "Search for songs, artists and radio stations.")
+            else {
+                ScreenTitle("Recent searches") { ActionButton("Clear", kind = Kind.QUIET) { AppSettings.change { it.copy(recentSearches = emptyList()) } } }
+                LazyColumn {
+                    items(settings.recentSearches, key = { it }) { past ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onQuery(past) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.History, null, tint = Colors.muted, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(14.dp))
+                            Text(past, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            IconAction(Icons.Default.Close, "Forget", size = 16.dp) { AppSettings.change { it.copy(recentSearches = it.recentSearches - past) } }
                         }
                     }
                 }
             }
+            return@Column
         }
-    }
-}
-
-@Composable
-fun BrowseCategoryCard(category: Category) {
-    // Generate a pseudo-random stable color based on category title
-    val colorHash = category.title.hashCode()
-    val color = Color(
-        red = (colorHash and 0xFF) / 255f,
-        green = ((colorHash shr 8) and 0xFF) / 255f,
-        blue = ((colorHash shr 16) and 0xFF) / 255f
-    )
-    
-    // Mix with some base color to ensure it's not too dark or light
-    val blendedColor = Color(
-        red = (color.red + 0.3f).coerceAtMost(1f),
-        green = (color.green + 0.3f).coerceAtMost(1f),
-        blue = (color.blue + 0.3f).coerceAtMost(1f)
-    )
-
-    Box(
-        modifier = Modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(blendedColor)
-            .clickable { }
-            .padding(16.dp)
-    ) {
-        Text(
-            text = category.title,
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopStart)
-        )
+        if (PlaylistLinks.findSupportedLink(text) != null || PlaylistLinks.sharedPlaylist(text) != null || "/blend/" in text) {
+            EmptyNote(Icons.Default.Link, "That's a link", "Add the playlist to your library.") { ActionButton("Add from link") { onQuery(""); AppUi.importing = true } }
+            return@Column
+        }
+        Row(Modifier.padding(bottom = 18.dp), Arrangement.spacedBy(10.dp)) {
+            listOf("Songs", "Artists", "Radio").forEachIndexed { i, name -> Chip(name, tab == i) { tab = i } }
+        }
+        val r = results
+        when {
+            r == null -> Loading()
+            tab == 0 && r.songs.isEmpty() || tab == 1 && r.artists.isEmpty() || tab == 2 && r.stations.isEmpty() ->
+                EmptyNote(Icons.Default.SearchOff, "Nothing found for \"$text\"", "Check the spelling or your internet connection.")
+            tab == 0 -> {
+                val current by player.currentSong.collectAsState()
+                LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+                    items(r.songs.distinctBy { it.id }, key = { it.id }) { s -> SongRow(s, playing = current?.id == s.id) { player.playSong(s, listOf(s)) } }
+                }
+            }
+            tab == 1 -> LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                items(r.artists.distinctBy { it.url }, key = { it.url }) { a -> ArtistBubble(a.name, a.imageUrl) { nav.navigate(Screen.Artist(a.name, a.url)) } }
+            }
+            else -> LazyVerticalGrid(
+                GridCells.Adaptive(160.dp), contentPadding = PaddingValues(bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) { items(r.stations.distinctBy { it.id }, key = { it.id }) { s -> SongCard(s, live = true) { player.playRadio(s, r.stations) } } }
+        }
     }
 }

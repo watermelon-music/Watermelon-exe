@@ -35,6 +35,9 @@ object ListeningTracker {
     private fun log(uid: String): PlayLog = synchronized(logs) { logs.getOrPut(uid) { PlayLog(AppFiles.file("plays-$uid.json")) } }
     private fun uid() = SupabaseModule.client.auth.currentUserOrNull()?.id
 
+    /** This user's plays on this PC, oldest first. */
+    fun recent(): List<PlayEntry> = uid()?.let { log(it).all() }.orEmpty()
+
     /** Call once at start-up. */
     fun startUploads() {
         scope.launch {
