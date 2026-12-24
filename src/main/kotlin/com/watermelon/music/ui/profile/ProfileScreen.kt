@@ -311,6 +311,8 @@ fun ProfileScreen(navController: NavController) {
                 // ── ACTIONS ───────────────────────────────────────────────
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    ProfileActionRow(Icons.Default.EmojiEvents, "Leaderboard") { navController.navigate(Screen.Leaderboard) }
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1C1C1C)))
                     ProfileActionRow(Icons.Default.Delete, "Delete Account", Color(0xFFDC2626)) { showDeleteDialog = true }
                     Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1C1C1C)))
                     ProfileActionRow(Icons.AutoMirrored.Filled.Logout, "Log Out") { showLogoutDialog = true }

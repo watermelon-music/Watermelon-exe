@@ -30,6 +30,7 @@ jobs:
           ./gradlew test packageMsi --no-daemon
 
       - name: Keep the installer
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: Watermelon-installer
