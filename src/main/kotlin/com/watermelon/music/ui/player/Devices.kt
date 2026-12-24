@@ -108,6 +108,7 @@ internal fun DevicePicker(viewModel: PlayerViewModel, close: () -> Unit) {
     val target by remote.target.collectAsState()
     val moving by remote.moving.collectAsState()
     val song by viewModel.currentSong.collectAsState()
+    LaunchedEffect(Unit) { remote.check() }
     Sheet("Play on", close, 420.dp) {
         DeviceLine(Icons.Default.Computer, "This PC", if (target == null && song != null) song!!.title else null, chosen = target == null, busy = moving == RemoteControl.HERE) { remote.moveTo(RemoteControl.HERE) }
         devices.forEach { d ->

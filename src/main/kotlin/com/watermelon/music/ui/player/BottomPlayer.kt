@@ -62,7 +62,7 @@ fun BottomPlayer(viewModel: PlayerViewModel, queueOpen: Boolean, onQueue: () -> 
             var before by remember { mutableStateOf(1f) }
             IconAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = if (queueOpen) Colors.soft else Colors.muted, onClick = onQueue)
             IconAction(Icons.Default.Lyrics, "Lyrics", onClick = onFullScreen)
-            IconAction(Icons.Default.Devices, "Play on another device", tint = if (devices.isNotEmpty()) Colors.soft else Colors.muted) { picking = true }
+            if (devices.isNotEmpty()) IconAction(Icons.Default.Devices, "Play on another device", tint = Colors.soft) { picking = true }
             IconAction(Icons.Default.Bedtime, "Sleep timer", tint = if (sleeping != null) Colors.soft else Colors.muted) { sleepMenu = true }
             IconAction(if (volume == 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Mute") {
                 if (volume > 0f) { before = volume; viewModel.setVolume(0f) } else viewModel.setVolume(before)

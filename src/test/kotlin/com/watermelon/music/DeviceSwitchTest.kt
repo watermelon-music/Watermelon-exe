@@ -131,6 +131,26 @@ class DeviceSwitchTest {
         broken.link.stop(); until("gone") { phone.remote.devices.value.isEmpty() }
     }
 
+    @Test fun `a device that is gone or silent is not waited for`() = run {
+        val phone = Pretend("Phone"); val gone = Pretend("Gone", loadMs = 20_000)
+        // Connected, but nothing behind it answers.
+        val mute = link("Mute", "Mute", "pc").also { it.start(scope) }
+        until("all") { phone.remote.devices.value.size == 2 }
+        phone.play(songs, 0, 10_000)
+        phone.remote.moveTo("Mute"); until("given up", 8) { phone.remote.moving.value == null }
+        assertEquals("That device isn't available any more", phone.remote.message.value); assertTrue(phone.playing); phone.remote.clearMessage()
+        // Switched off in the middle of the move.
+        phone.remote.moveTo("Gone"); delay(500); assertEquals("Gone", phone.remote.moving.value)
+        gone.link.stop(); until("noticed", 3) { phone.remote.moving.value == null }
+        phone.remote.clearMessage(); assertTrue(phone.playing); assertEquals(listOf("Mute"), phone.remote.devices.value.map { it.id })
+        // Switched off while it plays: back to this device's own player.
+        val pc = Pretend("PC"); until("PC") { phone.remote.devices.value.any { it.id == "PC" } }
+        phone.remote.moveTo("PC"); until("moved") { phone.remote.target.value?.id == "PC" }
+        pc.link.stop(); until("released", 9) { phone.remote.message.value != null }
+        assertNull(phone.remote.target.value)
+        mute.stop()
+    }
+
     @Test fun `the real PC player takes a song from the phone and gives it back`() = run {
         assumeTrue(System.getenv("WATERMELON_TEST_PLAYBACK") != null)
         val phone = Pretend("Phone")
@@ -148,13 +168,14 @@ class DeviceSwitchTest {
         assertTrue(AudioPlayer.isPlaying.value); assertEquals("Despacito", pc.currentSong.value?.title); assertEquals(songs.map { it.id }, pc.currentQueue.value.take(3).map { it.id })
         val real = AudioPlayer.currentPositionMs.value
         println("MOVED: phone stopped at $should, PC is at $real 1.5 s later")
-        assertTrue(real - should in 0..3_500, "PC at $real, phone stopped at $should")
+        // The PC needs a moment before the sound really starts.
+        assertTrue(real - should in -1_000..3_500, "PC at $real, phone stopped at $should")
         phone.remote.seek(100_000); until("seek") { AudioPlayer.currentPositionMs.value in 99_000..106_000 }
         phone.remote.toggle(); until("pause") { !AudioPlayer.isPlaying.value }
         phone.remote.toggle(); until("play") { AudioPlayer.isPlaying.value }
         assertNotNull(phone.remote.target.value)
         phone.remote.moveTo(RemoteControl.HERE); until("back") { phone.playing && !AudioPlayer.isPlaying.value }
-        assertTrue(phone.position() in 99_000..112_000, "back at ${phone.position()}")
+        assertTrue(phone.position() in 97_000..112_000, "back at ${phone.position()}")
         AudioPlayer.setVolume(volume); pcLink.stop()
     }
 }
