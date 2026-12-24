@@ -1,5 +1,6 @@
 package com.watermelon.music
 
+import com.watermelon.music.data.AppSettings
 import com.watermelon.music.data.devices.DeviceLink
 import com.watermelon.music.data.devices.LinkCommand
 import com.watermelon.music.data.devices.LinkSong
@@ -74,7 +75,9 @@ class DeviceSwitchTest {
 
     private fun run(block: suspend () -> Unit) {
         assumeTrue(hub != null)
-        try { runBlocking { withContext(Dispatchers.Main) { block() } } } finally { scope.cancel() }
+        val settings = AppSettings.value
+        // Also when a test fails: this PC's own settings stay as they were.
+        try { runBlocking { withContext(Dispatchers.Main) { block() } } } finally { scope.cancel(); AppSettings.change { settings } }
     }
 
     @Test fun `the same song goes on at the same second, both ways`() = run {
@@ -176,6 +179,12 @@ class DeviceSwitchTest {
         assertNotNull(phone.remote.target.value)
         phone.remote.moveTo(RemoteControl.HERE); until("back") { phone.playing && !AudioPlayer.isPlaying.value }
         assertTrue(phone.position() in 97_000..112_000, "back at ${phone.position()}")
+        // The same song once more: that must be noticed too, playing and paused.
+        phone.remote.moveTo("PC"); until("the same song again", 40) { phone.remote.target.value?.id == "PC" && !phone.playing && AudioPlayer.isPlaying.value }
+        phone.remote.moveTo(RemoteControl.HERE); until("back again") { phone.playing && !AudioPlayer.isPlaying.value }
+        phone.pause(); delay(700); val at = phone.position()
+        phone.remote.moveTo("PC"); until("moved paused", 40) { phone.remote.target.value?.id == "PC" }
+        assertTrue(!AudioPlayer.isPlaying.value); assertTrue(abs(AudioPlayer.currentPositionMs.value - at) < 1_500, "paused at ${AudioPlayer.currentPositionMs.value} instead of $at")
         AudioPlayer.setVolume(volume); pcLink.stop()
     }
 }

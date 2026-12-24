@@ -130,12 +130,14 @@ class PlayerViewModel(private val link: com.watermelon.music.data.devices.Device
             _isShuffle.value = false
             original = songs
             _currentQueue.value = songs
+            AudioPlayer.expectNew()
             start(at, paused = !command.playing, startAt = if (_currentType.value == "song") startAt else ({ 0L }))
             arriving = songs[at]
         }
         override fun taken(command: LinkCommand): Boolean? {
             val song = arriving ?: return false
-            if (currentSong.value !== song || !AudioPlayer.isReady || (command.playing && !isPlaying.value)) return null
+            // Not ===: a flow keeps its old object when the same song comes again.
+            if (currentSong.value?.id != song.id || !AudioPlayer.isReady || (command.playing && !isPlaying.value)) return null
             arriving = null
             return true
         }

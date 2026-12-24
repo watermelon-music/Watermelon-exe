@@ -46,6 +46,9 @@ object AudioPlayer {
     @Volatile var isReady = false
         private set
 
+    /** Another song (or the same one again) is about to be loaded: what is loaded now no longer counts. */
+    fun expectNew() { isReady = false }
+
     /** [startAt] is asked when the file is ready (0 = from the beginning); with [paused] it waits for Play. */
     fun play(song: Song, audioUrl: String, paused: Boolean = false, startAt: () -> Long = { 0L }) {
         isReady = false
