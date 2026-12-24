@@ -11,8 +11,16 @@ import com.watermelon.music.data.listening.ListeningSummary
 import com.watermelon.music.ui.listening.ListeningStatsScreen
 import com.watermelon.music.ui.listening.RecapScreen
 import com.watermelon.music.ui.listening.RecapSeason
+import com.watermelon.music.data.SupabaseModule
+import io.github.jan.supabase.gotrue.auth
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assume.assumeTrue
 import java.io.File
 import java.time.LocalDate
@@ -62,6 +70,18 @@ class ScreenShots {
             Thread.sleep(30)
         }
         ui { scene.close() }
+    }
+
+    /** The app's Supabase key works for a signed-in user, and shows only their own profile. */
+    @Test fun `signed in user reads only their own profile`() {
+        assumeTrue(out != null)
+        runBlocking {
+            assumeTrue(AuthRepository().checkSession())
+            val auth = SupabaseModule.client.auth
+            val me = auth.retrieveUserForCurrentSession().id
+            val rows = Json.parseToJsonElement(SupabaseModule.client.postgrest.from("profiles").select(Columns.list("id")).data).jsonArray
+            assertEquals(listOf(me), rows.map { it.jsonObject["id"]!!.jsonPrimitive.content })
+        }
     }
 
     @Test fun stats() = shoot("stats", listOf(12), 1900) { ListeningStatsScreen {} }

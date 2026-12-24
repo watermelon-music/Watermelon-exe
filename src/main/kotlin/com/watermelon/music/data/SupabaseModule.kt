@@ -6,19 +6,11 @@ import io.github.jan.supabase.gotrue.Auth
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import kotlinx.serialization.json.Json
-import java.io.File
-import java.util.Properties
 
 object SupabaseModule {
-    private val properties = Properties().apply {
-        val file = File("local.properties")
-        if (file.exists()) {
-            file.inputStream().use { load(it) }
-        }
-    }
-
-    private val SUPABASE_URL = properties.getProperty("SUPABASE_URL") ?: "https://xljlceoircpibojirxob.supabase.co"
-    private val SUPABASE_KEY = properties.getProperty("SUPABASE_KEY") ?: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhsamxjZW9pcmNwaWJvamlyeG9iIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA2NzkzNzcsImV4cCI6MjA5NjI1NTM3N30.zmMpnCHT7_ZHQA9YvInLZL6V6xF9xNg1c2HHiub6TZE"
+    // Both are public: this key only identifies the app, the database rules decide who sees what.
+    private const val SUPABASE_URL = "https://xljlceoircpibojirxob.supabase.co"
+    private const val SUPABASE_KEY = "sb_publishable_3HPQo7vHJDlNRnq9xz9gow_F9ElXjSG"
 
     val client: SupabaseClient by lazy {
         createSupabaseClient(

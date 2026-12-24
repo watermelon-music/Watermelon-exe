@@ -11,3 +11,10 @@ build/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Keys and machine settings: never upload
+local.properties
+
+# Personal app data
+watermelon_library.json
+watermelon_stats.json
