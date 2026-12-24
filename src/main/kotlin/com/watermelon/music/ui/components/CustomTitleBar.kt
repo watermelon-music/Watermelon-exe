@@ -49,7 +49,7 @@ fun WindowScope.CustomTitleBar(
     var displayName by remember { mutableStateOf("Guest") }
     var avatarUrl by remember { mutableStateOf("https://api.dicebear.com/9.x/thumbs/png?seed=Guest&size=150") }
 
-    LaunchedEffect(isAuthScreen) {
+    LaunchedEffect(isAuthScreen, AppUi.profileVersion) {
         if (!isAuthScreen) {
             try {
                 val email = authRepository.getCurrentUserEmail()

@@ -8,7 +8,9 @@ plugins {
 }
 
 group = "com.watermelon.music"
-version = "1.0.0"
+// A release build takes its version from the tag (v1.2.0 -> 1.2.0).
+val appVersion = System.getenv("APP_VERSION")?.trim()?.removePrefix("v")?.ifBlank { null } ?: "1.2.0"
+version = appVersion
 
 repositories {
     google()
@@ -28,11 +30,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.0")
     
-    // Networking (Retrofit/OkHttp)
-    implementation("com.squareup.retrofit2:retrofit:2.11.0")
-    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+    // Networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
     
     // Supabase & Ktor (for Desktop JVM)
     implementation("io.github.jan-tennert.supabase:gotrue-kt:2.1.4")
@@ -89,8 +88,10 @@ compose.desktop {
         nativeDistributions {
             targetFormats(org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi)
             packageName = "Watermelon"
+            // From `gradlew suggestRuntimeModules`: the Java parts the app needs.
+            modules("java.instrument", "java.management", "java.naming", "java.net.http", "java.prefs", "java.security.jgss", "java.sql", "jdk.dynalink", "jdk.jfr", "jdk.unsupported")
             appResourcesRootDir.set(bundledTools)
-            packageVersion = "1.0.0"
+            packageVersion = appVersion
             windows {
                 iconFile.set(project.file("src/main/resources/watermelon.ico"))
                 menuGroup = "Watermelon Music"

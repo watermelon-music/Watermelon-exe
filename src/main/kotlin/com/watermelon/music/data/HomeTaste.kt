@@ -37,7 +37,7 @@ data class DailyTaste(val date: String, val dailyMix: Mix? = null, val artists: 
 
 @Serializable
 data class HeardSong(val song_id: String, val title: String = "", val artist: String? = null, val cover_url: String? = null, val listened_ms: Long = 0, val played_at: String) {
-    val song get() = Song(song_id, title, artist.orEmpty(), cover_url.orEmpty(), "0:00")
+    val song get() = Song(song_id, title, artist.orEmpty(), cover_url?.ifBlank { null } ?: if (song_id.length == 11) "https://i.ytimg.com/vi/$song_id/hqdefault.jpg" else "", "0:00")
     val at: Instant get() = Instant.parse(played_at)
 }
 

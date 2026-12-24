@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,8 @@ fun FullScreenPlayerScreen(viewModel: PlayerViewModel, onClose: () -> Unit) {
                 AsyncImage(
                     ArtworkUrls.hiRes(song.thumbnail, 900), "Cover", contentScale = ContentScale.Crop,
                     modifier = Modifier.sizeIn(maxWidth = 460.dp, maxHeight = 460.dp).aspectRatio(1f).clip(RoundedCornerShape(20.dp))
+                        // These YouTube pictures have black bars above and below.
+                        .scale(if ("hqdefault" in song.thumbnail || "sddefault" in song.thumbnail) 1.34f else 1f)
                 )
                 Spacer(Modifier.height(24.dp))
                 Text(song.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)

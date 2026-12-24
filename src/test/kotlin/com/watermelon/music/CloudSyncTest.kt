@@ -81,7 +81,7 @@ class LocalCloudTest {
 
     @Test fun `a playlist can be made, filled, changed and deleted`() = local {
         val id = UUID.randomUUID().toString()
-        library.create(id, "PC test")
+        library.create(com.watermelon.music.data.Playlist(id, "PC test", emptyList()))
         library.addSong(id, song("one")); library.addSong(id, song("sp_two")); library.addSong(id, song("one"))
         assertEquals(listOf("one", "sp_two"), library.playlists().first { it.id == id }.songs.map { it.id })
         library.removeSong(id, "one")
@@ -89,6 +89,20 @@ class LocalCloudTest {
         library.delete(id)
         assertTrue(library.playlists().none { it.id == id })
         assertFailsWith<CloudHttpException> { library.addSong(id, song("x")) }
+    }
+
+    @Test fun `a playlist can be renamed, shared, copied and edited together`() = local {
+        val id = UUID.randomUUID().toString()
+        library.create(com.watermelon.music.data.Playlist(id, "PC share", listOf(song("one"), song("two"))))
+        library.edit(id, "Renamed", "About")
+        library.replaceSongs(id, listOf(song("two"), song("three")))
+        val now = library.playlists().first { it.id == id }
+        assertEquals("Renamed", now.name); assertEquals("About", now.description); assertEquals(listOf("two", "three"), now.songs.map { it.id })
+        assertTrue(library.shareCode(id).isNotBlank())
+        assertTrue(!library.setCollaborative(id, true).isNullOrBlank())
+        assertTrue(library.playlists().first { it.id == id }.isCollaborative)
+        assertTrue(library.members(id).single().isOwner)
+        library.setCollaborative(id, false); library.delete(id)
     }
 
     @Test fun `one play counts once however often it is uploaded`() = local {

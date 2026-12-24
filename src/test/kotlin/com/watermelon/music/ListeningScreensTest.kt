@@ -1,6 +1,28 @@
 package com.watermelon.music
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import com.watermelon.music.data.AppSettings
+import com.watermelon.music.data.LibraryEngine
+import com.watermelon.music.domain.model.Song
+import com.watermelon.music.ui.auth.AuthViewModel
+import com.watermelon.music.ui.components.AppUi
+import com.watermelon.music.ui.player.FullScreenPlayerScreen
+import com.watermelon.music.navigation.NavController
+import com.watermelon.music.navigation.Screen
+import com.watermelon.music.ui.artist.ArtistScreen
+import com.watermelon.music.ui.components.Sidebar
+import com.watermelon.music.ui.home.HomeScreen
+import com.watermelon.music.ui.home.HomeViewModel
+import com.watermelon.music.ui.leaderboard.LeaderboardScreen
+import com.watermelon.music.ui.library.*
+import com.watermelon.music.ui.player.PlayerViewModel
+import com.watermelon.music.ui.premium.PremiumScreen
+import com.watermelon.music.ui.profile.ProfileScreen
+import com.watermelon.music.ui.radio.RadioScreen
+import com.watermelon.music.ui.search.SearchScreen
+import com.watermelon.music.ui.settings.SettingsScreen
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
@@ -50,6 +72,8 @@ class RecapRulesTest {
     }
 }
 
+private val LYRICS_SONG = Song("JGwWNGJdvx8", "Shape of You", "Ed Sheeran", "https://i.ytimg.com/vi/JGwWNGJdvx8/hqdefault.jpg", "4:24")
+
 /** Draws the real screens to PNG files, signed in as this PC's user; skipped without WATERMELON_TEST_SHOTS. */
 @OptIn(ExperimentalComposeUiApi::class)
 class ScreenShots {
@@ -83,6 +107,52 @@ class ScreenShots {
             assertEquals(listOf(me), rows.map { it.jsonObject["id"]!!.jsonPrimitive.content })
         }
     }
+
+    private val player by lazy { PlayerViewModel() }
+    private val nav = NavController(Screen.Home)
+
+    @Test fun home() = shoot("home", listOf(6, 60), 2600) { HomeScreen(remember { HomeViewModel() }, player, nav) }
+    /** The whole window with a song playing silently (under 30 seconds, so it doesn't count as a play), then lyrics and dialogs. */
+    @Test fun window() {
+        assumeTrue(out != null)
+        val volume = AppSettings.value.volume
+        try {
+            val app: @Composable () -> Unit = { App(player, remember { AuthViewModel() }, remember { HomeViewModel() }, nav, "", {}, {}) }
+            shoot("app-start", listOf(6), 900, app)
+            player.setVolume(0f)
+            player.playSong(LYRICS_SONG, listOf(LYRICS_SONG))
+            shoot("app-playing", listOf(22), 900, app)
+            player.seek(0.3f)
+            shoot("lyrics-seek", listOf(4), 900) { FullScreenPlayerScreen(player) {} }
+            println("AT ${player.currentPositionMs.value} of ${player.durationMs.value}: ${player.lyrics.value.lyrics?.timedFor(player.durationMs.value)?.filter { it.startMs in 70_000..90_000 }}")
+            player.togglePlayPause()
+            shoot("lyrics", listOf(3), 900) { FullScreenPlayerScreen(player) {} }
+            val open = listOf<Pair<String, () -> Unit>>(
+                "menu" to { AppUi.menuFor = LYRICS_SONG }, "addto" to { AppUi.addToPlaylist = LYRICS_SONG }, "import" to { AppUi.importing = true },
+                "blend" to { AppUi.blending = true }, "inbox" to { AppUi.inboxOpen = true }, "create" to { AppUi.creating = true }
+            )
+            for ((name, show) in open) { AppUi.closeAll(); show(); shoot("dialog-$name", listOf(3), 900, app) }
+        } finally {
+            AppUi.closeAll()
+            AppSettings.change { it.copy(volume = volume) }
+        }
+    }
+
+    @Test fun library() = shoot("library", listOf(8), 900) { LibraryScreen(player, nav) }
+    @Test fun playlist() = shoot("playlist", listOf(10), 900) {
+        val id = LibraryEngine.library.collectAsState().value.playlists.firstOrNull()?.id
+        if (id != null) PlaylistScreen(id, player, nav)
+    }
+    @Test fun liked() = shoot("liked", listOf(8), 900) { LikedSongsScreen(player) }
+    @Test fun downloads() = shoot("downloads", listOf(2), 900) { DownloadsScreen(player) }
+    @Test fun search() = shoot("search", listOf(12), 900) { SearchScreen(player, nav, "arijit singh") {} }
+    @Test fun artist() = shoot("artist", listOf(20), 1000) { ArtistScreen(Screen.Artist("Arijit Singh"), player) }
+    @Test fun radio() = shoot("radio", listOf(14), 1200) { RadioScreen(player) }
+    @Test fun leaderboard() = shoot("leaderboard", listOf(10), 900) { LeaderboardScreen() }
+    @Test fun settings() = shoot("settings", listOf(2), 1000) { SettingsScreen(player, nav) {} }
+    @Test fun premium() = shoot("premium", listOf(8), 900) { PremiumScreen() }
+    @Test fun profile() = shoot("profile", listOf(8), 1000) { ProfileScreen(nav) }
+    @Test fun sidebar() = shoot("sidebar", listOf(6), 900) { Sidebar(nav) }
 
     @Test fun stats() = shoot("stats", listOf(12), 1900) { ListeningStatsScreen {} }
     @Test fun recap() = shoot("recap", listOf(12, 18, 25, 32, 38, 75), 900) { RecapScreen {} }

@@ -52,7 +52,7 @@ class AuthRepository {
     suspend fun resendVerificationEmail(emailParam: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val httpClient = okhttp3.OkHttpClient()
-            val json = "{\"type\":\"signup\",\"email\":\"$emailParam\"}"
+            val json = buildJsonObject { put("type", "signup"); put("email", emailParam) }.toString()
             val mediaType = "application/json; charset=utf-8".toMediaTypeOrNull()
             val jsonBody = json.toRequestBody(mediaType)
             val request = okhttp3.Request.Builder()
@@ -131,12 +131,11 @@ class AuthRepository {
         return row.copy(is_premium = GamificationEngine.isPremium(row.plan))
     }
 
-    /** Changes the name, username and (if given) photo address; a refusal says why. */
-    suspend fun updateProfile(displayName: String, username: String, avatarUrl: String): Result<Unit> = runCatching {
+    /** Changes the name and username; a refusal says why. */
+    suspend fun updateProfile(displayName: String, username: String): Result<Unit> = runCatching {
         cloud.patch("/v1/profile", buildJsonObject {
             put("display_name", displayName)
             put("username", username)
-            if (avatarUrl.startsWith("https://")) put("avatar_url", avatarUrl)
         })
         Unit
     }
@@ -174,29 +173,39 @@ class AuthRepository {
 
     suspend fun deleteAccount(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val token = getCurrentAccessToken() ?: throw IllegalStateException("No active session found")
-            val httpClient = okhttp3.OkHttpClient()
-            val request = okhttp3.Request.Builder()
-                .url("https://watermelon-api-oxx2.onrender.com/auth/delete-user")
-                .addHeader("Authorization", "Bearer $token")
-                .delete()
-                .build()
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                val bodyString = response.body?.string() ?: ""
-                throw IllegalStateException("Delete failed: ${response.code} - $bodyString")
+            val uid = getCurrentUserId()
+            var code = try { requestDeletion() } catch (e: java.io.IOException) {
+                throw IllegalStateException("Couldn't reach the server, so your account was not confirmed as deleted. Check your connection and try again.")
             }
-            response.body?.close()
-            
+            if (code == 401) {
+                // The login may only be out of date: renew it and ask once more.
+                runCatching { client.auth.refreshCurrentSession() }
+                code = requestDeletion()
+            }
+            check(code in 200..299) { "Your account wasn't deleted (error $code). Please try again." }
+
             // Sign out locally to clear session cache
             try {
                 client.auth.signOut()
             } catch (e: Exception) {
                 client.auth.clearSession()
             }
+            listOf("library", "home", "plays").forEach { AppFiles.file("$it-$uid.json").delete() }
             Unit
         }
     }
+
+    /** Asks the server to delete the signed-in account; returns the HTTP status. */
+    private fun requestDeletion(): Int {
+        val token = client.auth.currentSessionOrNull()?.accessToken ?: throw IllegalStateException("Sign in again to delete your account.")
+        val request = okhttp3.Request.Builder().url("$API_URL/auth/delete-user").addHeader("Authorization", "Bearer $token").delete().build()
+        // The server can take a minute to wake up.
+        val http = okhttp3.OkHttpClient.Builder().callTimeout(90, java.util.concurrent.TimeUnit.SECONDS).readTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build()
+        return http.newCall(request).execute().use { it.code }
+    }
+
+    /** Puts a new profile photo (a JPEG) in place of the old one. */
+    suspend fun uploadPhoto(jpeg: ByteArray): Result<Unit> = runCatching { cloud.putJpeg("/v1/profile/avatar", jpeg); Unit }
 
     suspend fun signOut(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -219,5 +228,9 @@ class AuthRepository {
     suspend fun checkSession(): Boolean {
         client.auth.sessionStatus.first { it !is SessionStatus.LoadingFromStorage }
         return client.auth.currentSessionOrNull() != null
+    }
+
+    private companion object {
+        val API_URL = (System.getenv("WATERMELON_API_URL")?.takeIf { it.isNotBlank() } ?: "https://watermelon-api-oxx2.onrender.com").trimEnd('/')
     }
 }

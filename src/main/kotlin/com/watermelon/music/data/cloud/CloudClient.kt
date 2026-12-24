@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -46,13 +47,17 @@ class CloudClient(root: String = DEFAULT_ROOT, private val tokens: TokenSource =
     suspend fun put(path: String, body: JsonElement) = send("PUT", path, body)
     suspend fun patch(path: String, body: JsonElement) = send("PATCH", path, body)
     suspend fun delete(path: String) = send("DELETE", path, null)
+    suspend fun putJpeg(path: String, jpeg: ByteArray) = sendBody("PUT", path, jpeg.toRequestBody("image/jpeg".toMediaType()))
 
-    private suspend fun send(method: String, path: String, body: JsonElement?): JsonElement = withContext(Dispatchers.IO) {
+    private suspend fun send(method: String, path: String, body: JsonElement?): JsonElement =
+        sendBody(method, path, body?.let { json.encodeToString(JsonElement.serializer(), it).toRequestBody(JSON) })
+
+    private suspend fun sendBody(method: String, path: String, body: RequestBody?): JsonElement = withContext(Dispatchers.IO) {
         var token = tokens.current() ?: throw CloudSignedOutException()
         repeat(2) { attempt ->
             val request = Request.Builder().url(root + path)
                 .header("Authorization", "Bearer $token")
-                .method(method, body?.let { json.encodeToString(JsonElement.serializer(), it).toRequestBody(JSON) })
+                .method(method, body)
                 .build()
             http.newCall(request).execute().use { res ->
                 val text = res.body?.string().orEmpty()

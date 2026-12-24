@@ -23,6 +23,7 @@ import com.watermelon.music.data.AuthRepository
 import com.watermelon.music.data.UpdateState
 import com.watermelon.music.data.Updater
 import com.watermelon.music.data.audio.YtDlp
+import com.watermelon.music.data.signedInUser
 import com.watermelon.music.data.listening.ListeningTracker
 import com.watermelon.music.navigation.NavController
 import com.watermelon.music.navigation.Screen
@@ -55,11 +56,15 @@ fun App(
     val playing by player.currentSong.collectAsState()
     LaunchedEffect(playing != null) { if (playing != null) queueOpen = true }
     LaunchedEffect(nav.currentScreen) { fullScreen = false }
+    LaunchedEffect(Unit) {
+        signedInUser().collect { if (it == null && !nav.currentScreen.isAuth) nav.navigate(Screen.Login) }
+    }
+    LaunchedEffect(nav.currentScreen.isAuth) { if (nav.currentScreen.isAuth) player.stop() }
 
     MaterialTheme {
         Box(Modifier.fillMaxSize().background(Colors.background)) {
             if (home.maintenance && !nav.currentScreen.isAuth) {
-                EmptyNote(Icons.Default.Build, "Watermelon is being worked on", "We'll be back soon.", Modifier.align(Alignment.Center)) {
+                EmptyNote(Icons.Default.Build, "Watermelon is being updated", "We'll be back soon. Your songs, playlists and downloads are safe.", Modifier.align(Alignment.Center)) {
                     ActionButton("Try again") { home.checkNews() }
                 }
                 return@Box

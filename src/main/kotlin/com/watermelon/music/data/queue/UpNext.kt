@@ -16,7 +16,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 /** Finds good next songs: YouTube's own suggestions and the artist's songs, ranked by this user's taste. */
@@ -36,8 +35,10 @@ class UpNext(private val catalog: MusicCatalogRepository = MusicCatalogRepositor
 
     private suspend fun related(song: Song): List<Song> = withContext(Dispatchers.IO) {
         LocalAudioExtractor.ensureNewPipeInitialized()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=${VideoIds.of(song)}")
-        UpNextFilter.filter(song, info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toSong() })
+        // Only the page is read: StreamInfo would also want the audio, which YouTube often refuses here.
+        val page = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=${VideoIds.of(song)}")
+        page.fetchPage()
+        UpNextFilter.filter(song, page.relatedItems?.items.orEmpty().filterIsInstance<StreamInfoItem>().mapNotNull { it.toSong() })
     }
 
     private fun StreamInfoItem.toSong(): Song? {

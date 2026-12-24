@@ -46,9 +46,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
 
 @Serializable
-data class Announcement(val id: Long, val message: String, val sender: String? = null)
+data class Announcement(val id: Long, val message: String, val created_at: String? = null) {
+    /** News for people: not a command for the phone apps ("[REFRESH] …"), and not older than a week. */
+    fun isNews(now: Instant): Boolean = !message.startsWith("[") &&
+        runCatching { Duration.between(OffsetDateTime.parse(created_at).toInstant(), now).toDays() < 7 }.getOrDefault(false)
+}
 
 @Serializable
 private data class PublicConfig(val broadcasts: List<Announcement> = emptyList(), val remote_config: RemoteConfig? = null)
@@ -95,7 +102,7 @@ class HomeViewModel {
     fun checkNews() {
         scope.launch {
             attempt { CloudClient.shared.let { it.json.decodeFromJsonElement(PublicConfig.serializer(), it.get("/v1/public/config")) } }.onSuccess {
-                announcements = it.broadcasts
+                announcements = it.broadcasts.filter { a -> a.isNews(Instant.now()) }.take(3)
                 maintenance = it.remote_config?.maintenance_mode == true
             }
         }
@@ -106,7 +113,7 @@ class HomeViewModel {
     private suspend fun personal(uid: String) {
         mine = taste.cached(uid)
         val plays = attempt { taste.plays() }.getOrNull() ?: return
-        recent = plays.filter { MusicFilter.isMusic(it.title) }.distinctBy { it.song_id }.take(15).map { it.song }
+        recent = plays.filter { it.listened_ms >= 30_000 && MusicFilter.isMusic(it.title) }.distinctBy { it.song_id }.take(15).map { it.song }
         taste.today(uid, plays, LibraryEngine.library.value.likedSongs)?.let { mine = it }
     }
 }
@@ -116,7 +123,9 @@ fun HomeScreen(model: HomeViewModel, player: PlayerViewModel, nav: NavController
     val settings by AppSettings.data.collectAsState()
     LaunchedEffect(settings.contentLanguage) { if (model.language != null && model.language?.first != "Top in ${settings.contentLanguage.label}") model.load() }
 
-    LazyColumn(Modifier.fillMaxSize().background(Colors.background), contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(Colors.background), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+        // Holds the top in place while rows load in above the first one.
+        item(key = "top") { Spacer(Modifier.height(0.dp)) }
         items(model.announcements.filter { it.id !in settings.seenBroadcasts }, key = { "a${it.id}" }) { a ->
             Row(Modifier.padding(horizontal = 28.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Colors.card).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Campaign, null, tint = Colors.soft, modifier = Modifier.size(24.dp)); Spacer(Modifier.width(14.dp))
@@ -169,7 +178,7 @@ fun Shelf(title: String, content: androidx.compose.foundation.lazy.LazyListScope
 
 @Composable
 fun SongCard(song: Song, modifier: Modifier = Modifier, live: Boolean = false, onPlay: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).songClicks({ AppUi.menuFor = song }, onPlay)) {
+    Column(modifier.songClicks({ AppUi.menuFor = song }, onPlay)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Colors.raised), Alignment.Center) {
             Icon(if (live) Icons.Default.Radio else Icons.Default.MusicNote, null, tint = Colors.muted, modifier = Modifier.fillMaxSize(0.25f))
             if (song.thumbnail.isNotBlank()) AsyncImage(song.thumbnail, null, Modifier.fillMaxSize(), contentScale = if (live) ContentScale.Fit else ContentScale.Crop)
@@ -191,14 +200,14 @@ fun ArtistBubble(name: String, photo: String?, onClick: () -> Unit) {
 private fun MixRow(title: String, mixes: List<Mix>, player: PlayerViewModel) = Shelf(title) {
     items(mixes, key = { it.title }) { m ->
         Row(
-            Modifier.width(330.dp).height(116.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(Color(0xFF3B0F1B), Colors.card)))
+            Modifier.width(350.dp).height(116.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(Color(0xFF3B0F1B), Colors.card)))
                 .clickable { player.playSong(m.songs.first(), m.songs) }.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.width(112.dp)) {
                 m.images.take(3).reversed().let { shown -> shown.forEachIndexed { i, url -> Cover(url, 72.dp, CircleShape, Icons.Default.Person, Modifier.padding(start = ((shown.size - 1 - i) * 20).dp)) } }
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(m.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(m.subtitle, color = Colors.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }

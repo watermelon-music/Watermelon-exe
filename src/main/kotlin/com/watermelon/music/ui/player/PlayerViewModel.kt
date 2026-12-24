@@ -273,4 +273,10 @@ class PlayerViewModel {
     }
 
     fun togglePlayPause() = AudioPlayer.togglePlayPause()
+
+    /** Nobody is signed in any more: silence. */
+    fun stop() {
+        loading?.cancel()
+        AudioPlayer.pause()
+    }
 }

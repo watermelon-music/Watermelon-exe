@@ -14,6 +14,7 @@ import kotlin.test.assertTrue
 class PlaybackTest {
     private fun plays(what: String, start: (PlayerViewModel) -> Unit) {
         assumeTrue(System.getenv("WATERMELON_TEST_PLAYBACK") != null)
+        val volume = com.watermelon.music.data.AppSettings.value.volume
         val player = PlayerViewModel()
         player.setVolume(0f)
         start(player)
@@ -29,6 +30,7 @@ class PlaybackTest {
             false
         }
         if (AudioPlayer.isPlaying.value) player.togglePlayPause()
+        com.watermelon.music.data.AppSettings.change { it.copy(volume = volume) }
         assertTrue(ok, "$what did not play")
     }
 
@@ -41,6 +43,14 @@ class PlaybackTest {
 
     @Test fun `a song imported from Spotify plays`() =
         plays("imported song") { it.playSong(Song("sp_7qiZfU4dY1lWllzX7mPBI3", "Shape of You", "Ed Sheeran", "", "0:00")) }
+
+    @Test fun `songs that fit are found for autoplay`() {
+        assumeTrue(System.getenv("WATERMELON_TEST_PLAYBACK") != null)
+        val now = Song("JGwWNGJdvx8", "Shape of You", "Ed Sheeran", "", "4:24")
+        val next = runBlocking { com.watermelon.music.data.queue.UpNext().find(now, setOf(now.id), 15) }
+        println("NEXT " + next.map { "${it.title} / ${it.artist}" })
+        assertTrue(next.size >= 5); assertTrue(next.any { !it.artist.contains("Sheeran") }, "only the same artist")
+    }
 
     @Test fun `a radio station plays`() {
         assumeTrue(System.getenv("WATERMELON_TEST_PLAYBACK") != null)

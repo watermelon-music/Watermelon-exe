@@ -46,6 +46,8 @@ import kotlinx.coroutines.launch
 /** Dialogs and messages any screen can open. */
 object AppUi {
     var typing by mutableStateOf(false)
+    /** Goes up when the name or photo changes, so the title bar loads it again. */
+    var profileVersion by mutableStateOf(0)
     var menuFor by mutableStateOf<Song?>(null)
     var addToPlaylist by mutableStateOf<Song?>(null)
     var creating by mutableStateOf(false)

@@ -28,6 +28,7 @@ import coil3.compose.AsyncImage
 import com.watermelon.music.data.AuthRepository
 import com.watermelon.music.navigation.NavController
 import com.watermelon.music.navigation.Screen
+import com.watermelon.music.ui.components.AppUi
 import com.watermelon.music.ui.components.typing
 import kotlinx.coroutines.launch
 
@@ -50,7 +51,8 @@ fun ProfileScreen(navController: NavController) {
     var authError by remember { mutableStateOf<String?>(null) }
     var editDisplayName by remember { mutableStateOf("") }
     var editUsername by remember { mutableStateOf("") }
-    var editAvatarUrl by remember { mutableStateOf("") }
+    var photo by remember { mutableStateOf<org.jetbrains.skia.Image?>(null) }
+    LaunchedEffect(authError) { authError?.let { AppUi.say(it); authError = null } }
 
     // Fetch profile from Supabase
     LaunchedEffect(Unit) {
@@ -76,6 +78,7 @@ fun ProfileScreen(navController: NavController) {
             try {
                 val uid = authRepository.getCurrentUserId()
                 if (uid != null) profile = authRepository.fetchProfile()
+                AppUi.profileVersion++
             } catch (_: Exception) {}
         }
     }
@@ -187,7 +190,6 @@ fun ProfileScreen(navController: NavController) {
                         modifier = Modifier.size(22.dp).clickable {
                             editDisplayName = p?.display_name ?: ""
                             editUsername = p?.username ?: ""
-                            editAvatarUrl = p?.avatar_url ?: ""
                             showEditDialog = true
                         })
                 }
@@ -211,12 +213,7 @@ fun ProfileScreen(navController: NavController) {
                                 .align(Alignment.BottomEnd)
                                 .offset(x = (-4).dp, y = (-4).dp)
                                 .size(30.dp).clip(CircleShape).background(Color.White)
-                                .clickable {
-                                    editDisplayName = p?.display_name ?: ""
-                                    editUsername = p?.username ?: ""
-                                    editAvatarUrl = p?.avatar_url ?: ""
-                                    showEditDialog = true
-                                },
+                                .clickable(onClickLabel = "Change photo") { pickPhoto()?.let { photo = it } },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = null,
@@ -319,15 +316,11 @@ fun ProfileScreen(navController: NavController) {
                     ProfileActionRow(Icons.AutoMirrored.Filled.Logout, "Log Out") { showLogoutDialog = true }
                 }
 
-                if (authError != null) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(authError!!, color = Color.Red, fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp))
-                }
                 Spacer(Modifier.height(40.dp))
             }
         }
+
+        photo?.let { PhotoCropDialog(it, { photo = null }) { reloadProfile() } }
 
         // ── EDIT DIALOG ───────────────────────────────────────────────────
         if (showEditDialog) {
@@ -347,17 +340,13 @@ fun ProfileScreen(navController: NavController) {
                             leadingIcon = { Text("@", color = Color.Gray, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp)) },
                             colors = TextFieldDefaults.outlinedTextFieldColors(textColor = Color.White,
                                 focusedBorderColor = Color(0xFFDC2626), focusedLabelColor = Color(0xFFDC2626), cursorColor = Color(0xFFDC2626)))
-                        OutlinedTextField(value = editAvatarUrl, onValueChange = { editAvatarUrl = it },
-                            label = { Text("Avatar URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().typing(),
-                            colors = TextFieldDefaults.outlinedTextFieldColors(textColor = Color.White,
-                                focusedBorderColor = Color(0xFFDC2626), focusedLabelColor = Color(0xFFDC2626), cursorColor = Color(0xFFDC2626)))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = { showEditDialog = false }, modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.outlinedButtonColors(backgroundColor = Color.Transparent, contentColor = Color.White), enabled = !isProcessing) { Text("Cancel") }
                             Button(onClick = {
                                 isProcessing = true; authError = null
                                 scope.launch {
-                                    val result = authRepository.updateProfile(editDisplayName.trim(), editUsername.trim(), editAvatarUrl.trim())
+                                    val result = authRepository.updateProfile(editDisplayName.trim(), editUsername.trim())
                                     isProcessing = false
                                     if (result.isSuccess) { showEditDialog = false; reloadProfile() }
                                     else authError = result.exceptionOrNull()?.message ?: "Failed to save"
