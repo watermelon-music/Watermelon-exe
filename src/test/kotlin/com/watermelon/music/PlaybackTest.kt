@@ -54,7 +54,9 @@ class PlaybackTest {
 
     @Test fun `a radio station plays`() {
         assumeTrue(System.getenv("WATERMELON_TEST_PLAYBACK") != null)
-        val station = runBlocking { RadioBrowserApi.getTopGlobalStations(1) }.first()
-        plays("radio ${station.title}") { it.playRadio(station) }
+        // Any one station may be off the air; two of four must work.
+        val stations = runBlocking { RadioBrowserApi.getTopGlobalStations(4) }
+        val working = stations.count { s -> runCatching { plays("radio ${s.title}") { it.playRadio(s) } }.isSuccess.also { println("RADIO ${s.title}: $it") } }
+        assertTrue(working >= 2, "only $working of ${stations.size} stations played")
     }
 }

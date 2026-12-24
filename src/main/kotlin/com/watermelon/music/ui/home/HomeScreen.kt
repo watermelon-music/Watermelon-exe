@@ -33,6 +33,7 @@ import com.watermelon.music.data.cloud.CloudClient
 import com.watermelon.music.data.repository.MusicCatalogRepository
 import com.watermelon.music.data.social.attempt
 import com.watermelon.music.domain.importer.MusicFilter
+import com.watermelon.music.domain.model.ContentLanguage
 import com.watermelon.music.domain.model.HOME_CATEGORIES
 import com.watermelon.music.domain.model.Song
 import com.watermelon.music.navigation.NavController
@@ -45,9 +46,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 @Serializable
@@ -62,6 +67,11 @@ private data class PublicConfig(val broadcasts: List<Announcement> = emptyList()
 
 @Serializable
 private data class RemoteConfig(val maintenance_mode: Boolean = false)
+
+@Serializable
+private data class HomeRows(val date: String, val language: String, val hits: List<Song>, val inLanguage: List<Song>, val genres: Map<String, List<Song>>)
+
+private val ROWS get() = AppFiles.file("home-rows.json")
 
 /** Kept while the app is open, so going back to Home doesn't load everything again. */
 class HomeViewModel {
@@ -78,6 +88,8 @@ class HomeViewModel {
     var announcements by mutableStateOf<List<Announcement>>(emptyList()); private set
     var maintenance by mutableStateOf(false); private set
     var loading by mutableStateOf(true); private set
+    /** The language the rows were made for. */
+    var shownFor: ContentLanguage? = null; private set
 
     init {
         load()
@@ -85,16 +97,32 @@ class HomeViewModel {
         scope.launch { signedInUser().collectLatest { uid -> recent = emptyList(); mine = null; if (uid != null) personal(uid) } }
     }
 
+    /** Today's rows are kept on this PC, so opening the app again needs no new searches. */
     fun load() {
         rows?.cancel()
         rows = scope.launch {
+            val today = LocalDate.now().toString()
+            val chosen = AppSettings.value.contentLanguage
+            shownFor = chosen
+            val saved = withContext(Dispatchers.IO) { runCatching { Json.decodeFromString<HomeRows>(ROWS.readText()) }.getOrNull() }
+            if (saved != null && saved.date == today && saved.language == chosen.name && saved.hits.isNotEmpty()) {
+                hits = saved.hits; genres = saved.genres; loading = false
+                language = if (saved.inLanguage.isEmpty()) null else "Top in ${chosen.label}" to saved.inLanguage
+                return@launch
+            }
             loading = true
             hits = songs("latest hit songs music").take(12)
             loading = false
             val lang = AppSettings.value.contentLanguage
+            if (lang.homeQuery == null) language = null
             lang.homeQuery?.let { q -> language = "Top in ${lang.label}" to songs(q) }
             // One after another: many searches at once make YouTube refuse.
             for (c in HOME_CATEGORIES) songs(c.query).takeIf { it.isNotEmpty() }?.let { genres = genres + (c.id to it) }
+            // Kept only when complete, so a bad connection isn't remembered all day.
+            if (hits.isNotEmpty() && genres.size == HOME_CATEGORIES.size) {
+                val rows = HomeRows(today, lang.name, hits, language?.second.orEmpty(), genres)
+                withContext(Dispatchers.IO) { runCatching { AppFiles.write(ROWS, Json.encodeToString(rows)) } }
+            }
         }
     }
 
@@ -121,7 +149,7 @@ class HomeViewModel {
 @Composable
 fun HomeScreen(model: HomeViewModel, player: PlayerViewModel, nav: NavController) {
     val settings by AppSettings.data.collectAsState()
-    LaunchedEffect(settings.contentLanguage) { if (model.language != null && model.language?.first != "Top in ${settings.contentLanguage.label}") model.load() }
+    LaunchedEffect(settings.contentLanguage) { if (model.shownFor != null && model.shownFor != settings.contentLanguage) model.load() }
 
     LazyColumn(Modifier.fillMaxSize().background(Colors.background), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
         // Holds the top in place while rows load in above the first one.

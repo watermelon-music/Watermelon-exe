@@ -64,6 +64,13 @@ object AudioPlayer {
                     println("🍉 MediaPlayer Error: ${error?.message}")
                     if (mediaPlayer === this) { _isPlaying.value = false; onFailed?.invoke(song) }
                 }
+                // A station that never answers gives no error of its own.
+                val starting = this
+                java.util.Timer(true).schedule(object : java.util.TimerTask() {
+                    override fun run() {
+                        if (mediaPlayer === starting && starting.status == MediaPlayer.Status.UNKNOWN) { mediaPlayer = null; starting.dispose(); onFailed?.invoke(song) }
+                    }
+                }, 25_000)
                 setOnReady {
                     totalDuration?.toMillis()?.takeIf { it.isFinite() && it > 0 }?.let { _durationMs.value = it.toLong() }
                     play()

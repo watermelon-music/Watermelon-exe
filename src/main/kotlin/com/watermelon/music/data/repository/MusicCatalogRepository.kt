@@ -1,6 +1,8 @@
 package com.watermelon.music.data.repository
 
 import com.watermelon.music.data.remote.youtube.LocalAudioExtractor
+import com.watermelon.music.data.social.attempt
+import com.watermelon.music.domain.importer.MusicFilter
 import com.watermelon.music.domain.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,26 +12,23 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 class MusicCatalogRepository {
     private val youtube by lazy { ServiceList.YouTube }
 
+    /** Songs from YouTube Music; from normal YouTube when YouTube Music refuses (it does after many searches). */
     suspend fun search(query: String, limit: Int = 15): List<Song> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
-        try {
-            LocalAudioExtractor.ensureNewPipeInitialized()
-            
-            // Search specifically within YouTube Music (music_songs) to get official tracks
-            val queryHandler = youtube.getSearchQHFactory().fromQuery(query, listOf("music_songs"), "")
-            val extractor = youtube.getSearchExtractor(queryHandler)
-            extractor.fetchPage()
-            
-            extractor.initialPage.items
-                .filterIsInstance<StreamInfoItem>()
-                .take(limit)
-                .map { it.toSong() }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            println("Search failed: ${e.message}")
-            emptyList()
+        LocalAudioExtractor.ensureNewPipeInitialized()
+        val now = System.currentTimeMillis()
+        if (now >= musicAgainAt) {
+            attempt { find(query, "music_songs") }.onSuccess { return@withContext it.take(limit) }
+                // Leave it alone for a while instead of asking again and again.
+                .onFailure { musicAgainAt = now + 15 * 60_000 }
         }
+        attempt { find(query, "videos").filter { MusicFilter.isMusic(it.title, it.durationMs) }.take(limit) }.getOrDefault(emptyList())
+    }
+
+    private fun find(query: String, kind: String): List<Song> {
+        val extractor = youtube.getSearchExtractor(youtube.searchQHFactory.fromQuery(query, listOf(kind), ""))
+        extractor.fetchPage()
+        return extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { it.toSong() }
     }
 
     private fun upgradeImageUrl(url: String, videoId: String?): String {
@@ -72,5 +71,10 @@ class MusicCatalogRepository {
             thumbnail = thumbUrl,
             duration = formattedDuration
         )
+    }
+
+    companion object {
+        /** When YouTube Music may be asked again after it refused. */
+        @Volatile internal var musicAgainAt = 0L
     }
 }

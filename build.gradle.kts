@@ -49,7 +49,7 @@ dependencies {
     implementation("org.openjfx:javafx-media:17.0.2:win")
     
     // NewPipe Extraction
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.2")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
     
     // Writes lyrics from other scripts in English letters
     implementation("com.ibm.icu:icu4j:75.1")
@@ -59,6 +59,17 @@ dependencies {
 
     testImplementation(kotlin("test-junit"))
 }
+
+// NewPipe is built with a newer Kotlin than this project. The code is compiled against this project's own
+// standard library; the running app gets the newer one, which older code works with.
+listOf("compileClasspath", "testCompileClasspath").forEach { name ->
+    configurations.named(name) {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib")) useVersion("1.9.23")
+        }
+    }
+}
+kotlin { compilerOptions { freeCompilerArgs.add("-Xskip-metadata-version-check") } }
 
 // The official yt-dlp program fetches the songs. It goes into the installer, so users need nothing else.
 val ytDlpVersion = "2026.12.12"

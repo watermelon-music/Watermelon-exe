@@ -38,7 +38,7 @@ class UpNext(private val catalog: MusicCatalogRepository = MusicCatalogRepositor
         // Only the page is read: StreamInfo would also want the audio, which YouTube often refuses here.
         val page = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=${VideoIds.of(song)}")
         page.fetchPage()
-        UpNextFilter.filter(song, page.relatedItems?.items.orEmpty().filterIsInstance<StreamInfoItem>().mapNotNull { it.toSong() })
+        UpNextFilter.filter(song, RelatedVideos.of(page).mapNotNull { it.toSong() })
     }
 
     private fun StreamInfoItem.toSong(): Song? {
