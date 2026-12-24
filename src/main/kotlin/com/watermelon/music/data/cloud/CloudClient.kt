@@ -1,6 +1,9 @@
 package com.watermelon.music.data.cloud
 
 import com.watermelon.music.data.SupabaseModule
+import com.watermelon.music.data.devices.DeviceLink
+import com.watermelon.music.data.devices.ThisDevice
+import com.watermelon.music.data.listening.ListeningTracker
 import io.github.jan.supabase.gotrue.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,6 +44,10 @@ class CloudClient(root: String = DEFAULT_ROOT, private val tokens: TokenSource =
     private val root = root.trimEnd('/')
     private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
     val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; coerceInputValues = true }
+
+    /** The live connection between this account's devices. */
+    fun deviceLink(me: ThisDevice = ThisDevice(ListeningTracker.deviceId, System.getenv("COMPUTERNAME")?.ifBlank { null } ?: "Windows PC", "pc")) =
+        DeviceLink(http, root, me) { fresh -> if (fresh) tokens.refreshed() else tokens.current() }
 
     suspend fun get(path: String) = send("GET", path, null)
     suspend fun post(path: String, body: JsonElement) = send("POST", path, body)

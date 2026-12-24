@@ -127,6 +127,19 @@ private fun Content(
 private fun playerKey(event: KeyEvent, player: PlayerViewModel, nav: NavController): Boolean {
     // While someone is typing, these keys belong to the text.
     if (event.type != KeyEventType.KeyDown || AppUi.typing || nav.currentScreen.isAuth) return false
+    // The music was moved to another device: the keys act there.
+    player.remote.target.value?.let { there ->
+        val volume = there.state?.volume ?: 1f
+        when (event.key) {
+            Key.Spacebar -> player.remote.toggle()
+            Key.DirectionUp -> player.remote.volume((volume + 0.1f).coerceAtMost(1f))
+            Key.DirectionDown -> player.remote.volume((volume - 0.1f).coerceAtLeast(0f))
+            Key.DirectionRight -> if (event.isCtrlPressed) player.remote.next() else return false
+            Key.DirectionLeft -> if (event.isCtrlPressed) player.remote.previous() else return false
+            else -> return false
+        }
+        return true
+    }
     when (event.key) {
         Key.Spacebar -> player.togglePlayPause()
         Key.DirectionUp -> player.setVolume(player.volume.value + 0.1f)

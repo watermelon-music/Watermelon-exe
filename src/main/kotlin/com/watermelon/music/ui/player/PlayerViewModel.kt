@@ -3,9 +3,16 @@ package com.watermelon.music.ui.player
 import com.watermelon.music.data.AppSettings
 import com.watermelon.music.data.LibraryEngine
 import com.watermelon.music.data.audio.SongFiles
+import com.watermelon.music.data.cloud.CloudClient
+import com.watermelon.music.data.devices.LinkCommand
+import com.watermelon.music.data.devices.LinkSong
+import com.watermelon.music.data.devices.LinkState
+import com.watermelon.music.data.devices.LocalPlayer
+import com.watermelon.music.data.devices.RemoteControl
 import com.watermelon.music.data.listening.ListeningTracker
 import com.watermelon.music.data.lyrics.LyricsRepository
 import com.watermelon.music.data.queue.UpNext
+import com.watermelon.music.data.signedInUser
 import com.watermelon.music.data.social.attempt
 import com.watermelon.music.data.social.friendly
 import com.watermelon.music.domain.model.Lyrics
@@ -26,7 +33,7 @@ enum class RepeatMode { OFF, ALL, ONE }
 /** Lyrics of the current song: null [lyrics] with [loading] false means none were found. */
 data class LyricsState(val songId: String? = null, val loading: Boolean = false, val lyrics: Lyrics? = null)
 
-class PlayerViewModel {
+class PlayerViewModel(private val link: com.watermelon.music.data.devices.DeviceLink = CloudClient.shared.deviceLink()) {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val upNext = UpNext()
     private val lyricsRepository = LyricsRepository()
@@ -90,24 +97,92 @@ class PlayerViewModel {
         AudioPlayer.onFailed = { song -> scope.launch { failed(song, "Couldn't play ${song.title}") } }
     }
 
+    /** This PC as the user's other devices see it, and the one the music was moved to. */
+    val remote = RemoteControl(link, ThisPc(), scope)
+
+    init {
+        scope.launch { signedInUser().collect { uid -> link.stop(); remote.reset(); if (uid != null) link.start(scope) } }
+        scope.launch { remote.message.collect { if (it != null) { _message.value = it; remote.clearMessage() } } }
+    }
+
+    /** The song that was moved here and is being loaded; null once it plays, fails or another is chosen. */
+    private var arriving: Song? = null
+
+    private inner class ThisPc : LocalPlayer {
+        override fun state(): LinkState? {
+            val song = _preparing.value ?: currentSong.value ?: return null
+            val at = _currentIndex.value
+            return LinkState(
+                song.toLink().copy(url = null), if (_preparing.value == null) currentPositionMs.value else 0, isPlaying.value, volume.value, _currentType.value,
+                next = at + 1 < _currentQueue.value.size || (_repeat.value == RepeatMode.ALL && at >= 0), previous = at >= 0
+            )
+        }
+        override fun handover(): LinkCommand? {
+            val song = currentSong.value ?: return null
+            val queue = _currentQueue.value
+            val command = command(song, queue, _currentIndex.value, _currentType.value)
+            return command.copy(position = if (_currentType.value == "song") currentPositionMs.value else 0, playing = isPlaying.value)
+        }
+        override fun take(command: LinkCommand, startAt: () -> Long) {
+            val songs = command.queue.map { it.toSong(live = command.type != "song") }
+            val at = command.index.coerceIn(songs.indices)
+            _currentType.value = command.type.takeIf { it == "radio" || it == "broadcast" } ?: "song"
+            _isShuffle.value = false
+            original = songs
+            _currentQueue.value = songs
+            start(at, paused = !command.playing, startAt = if (_currentType.value == "song") startAt else ({ 0L }))
+            arriving = songs[at]
+        }
+        override fun taken(command: LinkCommand): Boolean? {
+            val song = arriving ?: return false
+            if (currentSong.value !== song || !AudioPlayer.isReady || (command.playing && !isPlaying.value)) return null
+            arriving = null
+            return true
+        }
+        override fun pause() { AudioPlayer.pause() }
+        override fun resume() { if (!isPlaying.value) AudioPlayer.togglePlayPause() }
+        override fun next() = playNext()
+        override fun previous() = playPrevious()
+        override fun seek(ms: Long) { durationMs.value.takeIf { it > 0 }?.let { AudioPlayer.seek(ms.toFloat() / it) } }
+        override fun volume(value: Float) = setVolume(value)
+    }
+
+    /** Up to 100 songs around number [at] (more would be too big to send at once). */
+    private fun command(song: Song, queue: List<Song>, at: Int, type: String): LinkCommand {
+        val songs = queue.ifEmpty { listOf(song) }
+        val index = at.takeIf { songs.getOrNull(it)?.id == song.id } ?: songs.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        val from = (index - 20).coerceAtLeast(0)
+        return LinkCommand("play", queue = songs.drop(from).take(100).map { it.toLink() }, index = index - from, type = type)
+    }
+
+    private fun Song.toLink() = LinkSong(id, title, artist, thumbnail.ifBlank { null }, durationMs, streamUrl)
+    private fun LinkSong.toSong(live: Boolean) =
+        Song(id, title, artist, cover.orEmpty(), if (live) "LIVE" else (ms / 1000).let { "%d:%02d".format(it / 60, it % 60) }, url)
+
     private fun ended() {
         if (_repeat.value == RepeatMode.ONE) start(_currentIndex.value) else playNext(auto = true)
     }
 
     private fun failed(song: Song, why: String) {
+        // The other device goes on playing it and says that it didn't work.
+        if (arriving?.id == song.id) { arriving = null; return }
         _message.value = why
         // Go on with the next song, but don't run through the whole queue when nothing works.
         if (_currentType.value == "song" && ++failures <= 2 && _currentQueue.value.getOrNull(_currentIndex.value)?.id == song.id) playNext(auto = true)
     }
 
     fun playSong(song: Song, queue: List<Song> = emptyList()) {
+        val songs = queue.filter { it.duration != "LIVE" }.ifEmpty { listOf(song) }
+        if (remote.playThere(command(song, songs, -1, "song"))) return
         failures = 0
         _currentType.value = "song"
-        setQueue(song, queue.filter { it.duration != "LIVE" }.ifEmpty { listOf(song) })
+        setQueue(song, songs)
     }
 
     fun playRadio(station: Song, queue: List<Song> = emptyList(), isBroadcast: Boolean = false) {
-        _currentType.value = if (isBroadcast) "broadcast" else "radio"
+        val type = if (isBroadcast) "broadcast" else "radio"
+        if (remote.playThere(command(station, queue, -1, type))) return
+        _currentType.value = type
         setQueue(station, queue.ifEmpty { listOf(station) })
     }
 
@@ -125,8 +200,9 @@ class PlayerViewModel {
     }
 
     /** Plays the queue's song number [index]. Only the newest choice may start playing. */
-    private fun start(index: Int) {
+    private fun start(index: Int, paused: Boolean = false, startAt: () -> Long = { 0L }) {
         val song = _currentQueue.value.getOrNull(index) ?: return
+        arriving = null
         _currentIndex.value = index
         loading?.cancel()
         extras?.cancel()
@@ -136,7 +212,7 @@ class PlayerViewModel {
             _preparing.value = null
             _lyrics.value = LyricsState(song.id)
             _recommendedSongs.value = emptyList()
-            AudioPlayer.play(song, song.streamUrl?.takeIf { it.isNotBlank() } ?: song.id)
+            AudioPlayer.play(song, song.streamUrl?.takeIf { it.isNotBlank() } ?: song.id, paused)
             return
         }
         _isLoading.value = true
@@ -146,7 +222,7 @@ class PlayerViewModel {
             _isLoading.value = false
             _preparing.value = null
             file.onSuccess {
-                AudioPlayer.play(song, it.toURI().toString())
+                AudioPlayer.play(song, it.toURI().toString(), paused, startAt)
                 ListeningTracker.track(song)
                 failures = 0
             }.onFailure { failed(song, "${song.title}: ${friendly(it)}") }

@@ -1,9 +1,18 @@
 package com.watermelon.music
 
+import com.watermelon.music.ui.player.DevicePicker
+import com.watermelon.music.ui.player.BottomPlayer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import com.watermelon.music.data.devices.DeviceLink
+import com.watermelon.music.data.devices.LinkSong
+import com.watermelon.music.data.devices.LinkState
+import com.watermelon.music.data.devices.ThisDevice
 import com.watermelon.music.data.AppSettings
 import com.watermelon.music.data.LibraryEngine
 import com.watermelon.music.domain.model.Song
@@ -167,6 +176,28 @@ class ScreenShots {
                 RightPanel(player) {}
             }
         } finally { player.stop(); AppSettings.change { it.copy(volume = volume) } }
+    }
+    /** The player bar and the device list while a phone plays; needs a local watermelon-cloud (WATERMELON_TEST_HUB). */
+    @Test fun devices() {
+        val hub = System.getenv("WATERMELON_TEST_HUB")
+        assumeTrue(out != null && hub != null)
+        val user = java.util.UUID.randomUUID().toString()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { it.proceed(it.request().newBuilder().header("x-dev-user", user).build()) }.build()
+        fun link(name: String, kind: String) = DeviceLink(http, hub!!, ThisDevice(name, name, kind)) { "dev" }
+        val scope = CoroutineScope(Dispatchers.Main)
+        val pc = PlayerViewModel(link("SATYAM-PC", "pc"))
+        val phone = link("Galaxy S25 Ultra", "phone").also { it.start(scope) }
+        try {
+            shoot("devices-bar", listOf(4), 120) {
+                LaunchedEffect(Unit) {
+                    delay(2000)
+                    phone.publish(LinkState(LinkSong("s", LYRICS_SONG.title, LYRICS_SONG.artist, LYRICS_SONG.thumbnail, 264_000), 80_000, true, 0.6f, next = true, previous = true))
+                }
+                BottomPlayer(pc, false, {}, {}, {})
+            }
+            pc.remote.control("Galaxy S25 Ultra")
+            shoot("devices-list", listOf(3), 500) { DevicePicker(pc) {} }
+        } finally { scope.cancel() }
     }
     @Test fun sidebar() = shoot("sidebar", listOf(6), 900) { Sidebar(nav) }
 

@@ -42,7 +42,13 @@ object AudioPlayer {
         }
     }
 
-    fun play(song: Song, audioUrl: String) {
+    /** The current song is loaded: it plays, or would at once. */
+    @Volatile var isReady = false
+        private set
+
+    /** [startAt] is asked when the file is ready (0 = from the beginning); with [paused] it waits for Play. */
+    fun play(song: Song, audioUrl: String, paused: Boolean = false, startAt: () -> Long = { 0L }) {
+        isReady = false
         mediaPlayer?.stop()
         mediaPlayer?.dispose()
         mediaPlayer = null
@@ -73,8 +79,15 @@ object AudioPlayer {
                 }, 25_000)
                 setOnReady {
                     totalDuration?.toMillis()?.takeIf { it.isFinite() && it > 0 }?.let { _durationMs.value = it.toLong() }
-                    play()
-                    _isPlaying.value = true
+                    val from = startAt()
+                    if (from > 0) {
+                        seek(javafx.util.Duration(from.toDouble()))
+                        _currentPositionMs.value = from
+                        if (_durationMs.value > 0) _progress.value = from.toFloat() / _durationMs.value
+                    }
+                    if (!paused) play()
+                    _isPlaying.value = !paused
+                    isReady = true
                 }
                 setOnEndOfMedia {
                     _isPlaying.value = false

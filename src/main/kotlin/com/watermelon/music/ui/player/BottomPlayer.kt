@@ -27,12 +27,22 @@ import com.watermelon.music.data.audio.SongFiles
 import com.watermelon.music.domain.model.Song
 import com.watermelon.music.ui.components.*
 
-private fun clock(ms: Long) = (ms / 1000).let { "%d:%02d".format(it / 60, it % 60) }
+internal fun clock(ms: Long) = (ms / 1000).let { "%d:%02d".format(it / 60, it % 60) }
 
 @Composable
 fun BottomPlayer(viewModel: PlayerViewModel, queueOpen: Boolean, onQueue: () -> Unit, onFullScreen: () -> Unit, onArtist: (Song) -> Unit) {
     val current by viewModel.currentSong.collectAsState()
     val preparing by viewModel.preparing.collectAsState()
+    val remote = viewModel.remote
+    val target by remote.target.collectAsState()
+    val devices by remote.devices.collectAsState()
+    var picking by remember { mutableStateOf(false) }
+    if (picking) DevicePicker(viewModel) { picking = false }
+    // Moved to another device, or nothing here yet while another one plays: show what plays there.
+    (target ?: devices.firstOrNull { it.state?.playing == true }.takeIf { preparing == null && current == null })?.let {
+        RemoteBar(remote, it) { picking = true }
+        return
+    }
     val song = preparing ?: current ?: return
     var sleepMenu by remember { mutableStateOf(false) }
     if (sleepMenu) SleepTimer(viewModel) { sleepMenu = false }
@@ -52,6 +62,7 @@ fun BottomPlayer(viewModel: PlayerViewModel, queueOpen: Boolean, onQueue: () -> 
             var before by remember { mutableStateOf(1f) }
             IconAction(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = if (queueOpen) Colors.soft else Colors.muted, onClick = onQueue)
             IconAction(Icons.Default.Lyrics, "Lyrics", onClick = onFullScreen)
+            IconAction(Icons.Default.Devices, "Play on another device", tint = if (devices.isNotEmpty()) Colors.soft else Colors.muted) { picking = true }
             IconAction(Icons.Default.Bedtime, "Sleep timer", tint = if (sleeping != null) Colors.soft else Colors.muted) { sleepMenu = true }
             IconAction(if (volume == 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Mute") {
                 if (volume > 0f) { before = volume; viewModel.setVolume(0f) } else viewModel.setVolume(before)
