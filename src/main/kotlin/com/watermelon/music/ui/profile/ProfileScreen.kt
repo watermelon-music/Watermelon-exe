@@ -303,6 +303,13 @@ fun ProfileScreen(navController: NavController) {
 
                 Spacer(Modifier.height(40.dp))
 
+                com.watermelon.music.ui.listening.RecapCard(
+                    onOpenRecap = { navController.navigate(Screen.Recap) },
+                    onOpenStats = { navController.navigate(Screen.Stats) },
+                    modifier = Modifier.padding(horizontal = 20.dp).widthIn(max = 720.dp)
+                )
+                Spacer(Modifier.height(30.dp))
+
                 // ── ACTIONS ───────────────────────────────────────────────
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(1.dp)) {

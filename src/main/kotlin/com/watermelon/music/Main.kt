@@ -120,7 +120,10 @@ fun App(
                         is Screen.Premium -> {
                             PremiumScreen(navController)
                         }
-                        else -> {}
+                        is Screen.Stats -> com.watermelon.music.ui.listening.ListeningStatsScreen(
+                            onOpenRecap = { navController.navigate(Screen.Recap) }
+                        )
+                        is Screen.Recap -> com.watermelon.music.ui.listening.RecapScreen(onClose = { navController.popBackStack() })
                     }
                     }
                 } // Closes else

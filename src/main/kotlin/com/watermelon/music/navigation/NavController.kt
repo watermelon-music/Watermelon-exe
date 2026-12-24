@@ -16,6 +16,8 @@ sealed class Screen {
     object Library : Screen()
     object Radio : Screen()
     object Premium : Screen()
+    object Stats : Screen()
+    object Recap : Screen()
 }
 
 class NavController(initialScreen: Screen) {

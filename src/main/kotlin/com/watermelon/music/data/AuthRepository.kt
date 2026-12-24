@@ -121,7 +121,8 @@ class AuthRepository {
         // Discovery
         val artists_discovered: Int? = 0,
         val playlists_created: Int? = 0,
-        val liked_songs_count: Int? = 0
+        val liked_songs_count: Int? = 0,
+        val created_at: String? = null
     )
 
     /** The signed-in user's profile from Cloudflare. Throws when it can't be loaded. */
