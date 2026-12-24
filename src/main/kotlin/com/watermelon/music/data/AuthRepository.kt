@@ -95,6 +95,7 @@ class AuthRepository {
         val avatar_url: String? = null,
         val banner_url: String? = null,
         val plan: String? = "FREE",
+        val plan_expires_at: String? = null,
         val is_banned: Boolean? = false,
         val is_premium: Boolean? = false,
         val is_admin: Boolean? = false,
@@ -230,7 +231,7 @@ class AuthRepository {
         return client.auth.currentSessionOrNull() != null
     }
 
-    private companion object {
-        val API_URL = (System.getenv("WATERMELON_API_URL")?.takeIf { it.isNotBlank() } ?: "https://watermelon-api-oxx2.onrender.com").trimEnd('/')
+    companion object {
+        internal val API_URL = (System.getenv("WATERMELON_API_URL")?.takeIf { it.isNotBlank() } ?: "https://watermelon-api-oxx2.onrender.com").trimEnd('/')
     }
 }

@@ -8,8 +8,8 @@ plugins {
 }
 
 group = "com.watermelon.music"
-// A release build takes its version from the tag (v1.2.1 -> 1.2.1).
-val appVersion = System.getenv("APP_VERSION")?.trim()?.removePrefix("v")?.ifBlank { null } ?: "1.2.1"
+// A release build takes its version from the tag (v1.2.2 -> 1.2.2).
+val appVersion = System.getenv("APP_VERSION")?.trim()?.removePrefix("v")?.ifBlank { null } ?: "1.2.2"
 version = appVersion
 
 repositories {
