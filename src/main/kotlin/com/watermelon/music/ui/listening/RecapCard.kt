@@ -40,13 +40,13 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 object RecapSeason {
-    /** In January the Recap is about last year; the rest of the year it's "this year so far". */
+    /** In January the Recap is about last year; the rest of the year it's this year. */
     fun recapYear(today: LocalDate = LocalDate.now()): Int =
         if (today.month == Month.JANUARY) today.year - 1 else today.year
 
-    /** The Recap is shown only from 1 December to the end of 1 January. */
+    /** The Recap is shown only from 15 December to the end of 1 January. */
     fun isRecapSeason(today: LocalDate = LocalDate.now()): Boolean =
-        today.month == Month.DECEMBER || (today.month == Month.JANUARY && today.dayOfMonth == 1)
+        (today.month == Month.DECEMBER && today.dayOfMonth >= 15) || (today.month == Month.JANUARY && today.dayOfMonth == 1)
 
     /** 1 January: the Recap says Happy New Year. */
     fun isNewYearsDay(today: LocalDate = LocalDate.now()): Boolean =
@@ -59,7 +59,7 @@ object RecapSeason {
  */
 @Composable
 fun RecapCard(onOpenRecap: () -> Unit, onOpenStats: (() -> Unit)?, modifier: Modifier = Modifier) {
-    // Outside 1 Dec – 1 Jan the Recap is hidden; where stats are offered, a small stats card stays.
+    // Outside 15 Dec – 1 Jan the Recap is hidden; where stats are offered, a small stats card stays.
     if (!RecapSeason.isRecapSeason()) {
         onOpenStats?.let { StatsOnlyCard(it, modifier) }
         return

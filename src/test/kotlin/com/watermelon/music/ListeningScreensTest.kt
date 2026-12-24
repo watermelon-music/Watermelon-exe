@@ -1,6 +1,7 @@
 package com.watermelon.music
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import com.watermelon.music.data.AppSettings
@@ -12,6 +13,7 @@ import com.watermelon.music.ui.player.FullScreenPlayerScreen
 import com.watermelon.music.navigation.NavController
 import com.watermelon.music.navigation.Screen
 import com.watermelon.music.ui.artist.ArtistScreen
+import com.watermelon.music.ui.components.RightPanel
 import com.watermelon.music.ui.components.Sidebar
 import com.watermelon.music.ui.home.HomeScreen
 import com.watermelon.music.ui.home.HomeViewModel
@@ -65,9 +67,9 @@ class RecapRulesTest {
         assertEquals(9, ListeningStats.withAccountTotals(year(2027), totals, LocalDate.of(2027, 12, 5)).plays)
     }
 
-    @Test fun `the Recap shows from 1 December to 1 January`() {
-        assertTrue(RecapSeason.isRecapSeason(LocalDate.of(2026, 12, 1))); assertTrue(RecapSeason.isRecapSeason(LocalDate.of(2027, 1, 1)))
-        assertFalse(RecapSeason.isRecapSeason(LocalDate.of(2027, 1, 2))); assertFalse(RecapSeason.isRecapSeason(LocalDate.of(2026, 11, 30)))
+    @Test fun `the Recap shows from 15 December to 1 January`() {
+        assertTrue(RecapSeason.isRecapSeason(LocalDate.of(2026, 12, 15))); assertTrue(RecapSeason.isRecapSeason(LocalDate.of(2027, 1, 1)))
+        assertFalse(RecapSeason.isRecapSeason(LocalDate.of(2027, 1, 2))); assertFalse(RecapSeason.isRecapSeason(LocalDate.of(2026, 12, 14)))
         assertEquals(2026, RecapSeason.recapYear(LocalDate.of(2027, 1, 1)))
     }
 }
@@ -81,6 +83,8 @@ class ScreenShots {
 
     private fun shoot(name: String, seconds: List<Int>, height: Int, screen: @Composable () -> Unit) {
         assumeTrue(out != null)
+        // Like the real window, without the picture cache on disk: an open Watermelon has it locked.
+        coil3.SingletonImageLoader.setSafe { c -> coil3.ImageLoader.Builder(c).components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory()) }.diskCache(null).build() }
         assumeTrue("signed in", runBlocking { AuthRepository().checkSession() })
         // Everything on the interface thread, like the real window.
         fun <T> ui(block: () -> T): T { var r: Result<T>? = null; SwingUtilities.invokeAndWait { r = runCatching(block) }; return r!!.getOrThrow() }
@@ -147,11 +151,23 @@ class ScreenShots {
     @Test fun downloads() = shoot("downloads", listOf(2), 900) { DownloadsScreen(player) }
     @Test fun search() = shoot("search", listOf(12), 900) { SearchScreen(player, nav, "arijit singh") {} }
     @Test fun artist() = shoot("artist", listOf(20), 1000) { ArtistScreen(Screen.Artist("Arijit Singh"), player) }
-    @Test fun radio() = shoot("radio", listOf(14), 1200) { RadioScreen(player) }
+    @Test fun radio() = shoot("radio", listOf(20), 2300) { RadioScreen(player) }
     @Test fun leaderboard() = shoot("leaderboard", listOf(10), 900) { LeaderboardScreen() }
     @Test fun settings() = shoot("settings", listOf(2), 1000) { SettingsScreen(player, nav) {} }
     @Test fun premium() = shoot("premium", listOf(8), 900) { PremiumScreen() }
     @Test fun profile() = shoot("profile", listOf(8), 1000) { ProfileScreen(nav) }
+    @Test fun queue() {
+        assumeTrue(out != null)
+        val volume = AppSettings.value.volume
+        try {
+            player.setVolume(0f)
+            val songs = LibraryEngine.library.value.likedSongs.take(8).ifEmpty { listOf(LYRICS_SONG) }
+            shoot("queue", listOf(8), 900) {
+                LaunchedEffect(Unit) { player.playSong(songs[songs.size / 3], songs); player.togglePlayPause() }
+                RightPanel(player) {}
+            }
+        } finally { player.stop(); AppSettings.change { it.copy(volume = volume) } }
+    }
     @Test fun sidebar() = shoot("sidebar", listOf(6), 900) { Sidebar(nav) }
 
     @Test fun stats() = shoot("stats", listOf(12), 1900) { ListeningStatsScreen {} }

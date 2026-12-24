@@ -24,6 +24,7 @@ import com.watermelon.music.data.AppSettings
 import com.watermelon.music.domain.model.Song
 import com.watermelon.music.ui.library.Chip
 import com.watermelon.music.ui.player.PlayerViewModel
+import com.watermelon.music.ui.radio.StationArt
 
 /** What is playing, what comes next, and songs that fit. */
 @Composable
@@ -35,7 +36,7 @@ fun RightPanel(player: PlayerViewModel, onClose: () -> Unit) {
     val settings by AppSettings.data.collectAsState()
     var showRecommended by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxHeight().width(330.dp).background(Color(0xFF060606)).padding(14.dp)) {
+    Column(Modifier.fillMaxHeight().width(350.dp).background(Color(0xFF060606)).padding(14.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Chip("Queue", !showRecommended) { showRecommended = false }
             if (type == "song") Chip("For you", showRecommended) { showRecommended = true }
@@ -50,15 +51,33 @@ fun RightPanel(player: PlayerViewModel, onClose: () -> Unit) {
             Toggle(settings.autoplay) { on -> AppSettings.change { it.copy(autoplay = on) } }
         }
         val list = rememberLazyListState()
-        LaunchedEffect(index) { if (!showRecommended && index > 0) list.animateScrollToItem(index - 1) }
+        // The heading of the playing song: after "Already played" and its songs.
+        LaunchedEffect(index) { if (!showRecommended && index >= 0) list.animateScrollToItem(if (index > 0) index + 1 else 0) }
         if (showRecommended && type == "song") {
             if (recommended.isEmpty()) Text("Finding songs that fit…", color = Colors.muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
             LazyColumn { itemsIndexed(recommended, key = { _, s -> s.id }) { _, s -> Small(s, false, { player.playSong(s, listOf(s)) }) } }
         } else LazyColumn(state = list) {
-            itemsIndexed(queue, key = { _, s -> s.id }) { i, s -> Small(s, i == index, { player.playAt(i) }, if (i == index) null else ({ player.removeFromQueue(i) })) }
+            fun songs(range: IntRange) = itemsIndexed(queue.slice(range), key = { _, s -> s.id }) { at, s ->
+                val i = range.first + at
+                Small(s, i == index, { player.playAt(i) }, if (i == index) null else ({ player.removeFromQueue(i) }))
+            }
+            if (index in queue.indices) {
+                if (index > 0) { item(key = "played") { Label("Already played") }; songs(0 until index) }
+                item(key = "now") { Label("Now playing") }
+                songs(index..index)
+            }
+            val next = queue.size - index - 1
+            item(key = "next") { Label(if (next > 0) "Next up · $next" else "Next up") }
+            if (next > 0) songs(index + 1 until queue.size)
+            else item(key = "end") {
+                Text(if (type == "song" && settings.autoplay) "Similar songs come next by themselves." else "Nothing else in the queue.", color = Colors.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 6.dp))
+            }
         }
     }
 }
+
+@Composable
+private fun Label(text: String) = Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 8.dp))
 
 @Composable
 fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) = Switch(
@@ -75,8 +94,8 @@ private fun Small(s: Song, playing: Boolean, onPlay: () -> Unit, onRemove: (() -
             .songClicks({ AppUi.menuFor = s }, onPlay).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Cover(s.thumbnail, 42.dp, RoundedCornerShape(6.dp))
-        Spacer(Modifier.width(10.dp))
+        if (s.duration == "LIVE") Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))) { StationArt(s) } else Cover(s.thumbnail, 48.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(s.title, color = if (playing) Colors.soft else Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(s.artist, color = Colors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

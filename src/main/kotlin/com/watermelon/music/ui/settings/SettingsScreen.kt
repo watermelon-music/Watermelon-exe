@@ -41,18 +41,22 @@ fun SettingsScreen(player: PlayerViewModel, nav: NavController, onQuit: () -> Un
 
     Column(Modifier.fillMaxSize().background(Colors.background).verticalScroll(rememberScrollState()).padding(28.dp)) {
         ScreenTitle("Settings")
-        Column(Modifier.widthIn(max = 760.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        val listening: @Composable () -> Unit = {
             Group("Listening") {
-                Line(Icons.Default.HighQuality, "Sound quality", "${settings.quality.label}. Applies from the next song.") { choosing = "quality" }
+                Line(Icons.Default.HighQuality, "Sound quality", "Applies from the next song", { Value(settings.quality.label) }) { choosing = "quality" }
                 Line(Icons.Default.AllInclusive, "Autoplay", "Keep playing similar songs when the queue ends", { Toggle(settings.autoplay) { on -> AppSettings.change { it.copy(autoplay = on) } } })
-                Line(Icons.Default.Lyrics, "Lyrics language", settings.lyricsScript.label) { choosing = "lyrics" }
-                Line(Icons.Default.Language, "Music & radio language", settings.contentLanguage.label) { choosing = "language" }
+                Line(Icons.Default.Lyrics, "Lyrics language", "The letters lyrics are written in", { Value(settings.lyricsScript.label) }) { choosing = "lyrics" }
+                Line(Icons.Default.Language, "Music & radio language", "For Home and radio stations", { Value(settings.contentLanguage.label) }) { choosing = "language" }
             }
+        }
+        val you: @Composable () -> Unit = {
             Group("You") {
                 Line(Icons.Default.Person, "Profile", "Your photo, name and account") { nav.navigate(Screen.Profile) }
                 Line(Icons.Default.BarChart, "Listening stats", "Your week in music, insights and your Recap") { nav.navigate(Screen.Stats) }
                 Line(Icons.Default.WorkspacePremium, "Premium", "See your plan") { nav.navigate(Screen.Premium) }
             }
+        }
+        val about: @Composable () -> Unit = {
             Group("About") {
                 val text = when (val u = update) {
                     UpdateState.Idle -> "Check for a newer version"
@@ -69,6 +73,20 @@ fun SettingsScreen(player: PlayerViewModel, nav: NavController, onQuit: () -> Un
                 Line(Icons.Default.Info, "Watermelon for Windows", "Version ${AppVersion.NAME}. Made by Satyam Pote", {}, null)
             }
         }
+        val keys: @Composable () -> Unit = {
+            Group("Keyboard") {
+                Line(Icons.Default.PlayArrow, "Play or pause", "Works everywhere except while typing", { Key("Space") })
+                Line(Icons.Default.SkipNext, "Next or previous song", "Skip without the mouse", { Key("Ctrl  →  ←") })
+                Line(Icons.Default.VolumeUp, "Volume", "Louder or quieter", { Key("↑  ↓") })
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth < 860.dp) Column(verticalArrangement = Arrangement.spacedBy(24.dp)) { listening(); you(); keys(); about() }
+            else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(24.dp)) {
+                Column(Modifier.weight(1f), Arrangement.spacedBy(24.dp)) { listening(); about() }
+                Column(Modifier.weight(1f), Arrangement.spacedBy(24.dp)) { you(); keys() }
+            }
+        }
     }
     when (choosing) {
         "quality" -> Choose("Sound quality", AudioQuality.entries, settings.quality, { it.label to it.description }, { choosing = null }) { q -> AppSettings.change { it.copy(quality = q) } }
@@ -80,21 +98,32 @@ fun SettingsScreen(player: PlayerViewModel, nav: NavController, onQuit: () -> Un
 @Composable
 private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column {
-        Text(title, color = Colors.muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
-        Column(Modifier.clip(RoundedCornerShape(18.dp)).background(Colors.card), content = content)
+        Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Colors.card).padding(vertical = 6.dp), content = content)
     }
 }
 
 @Composable
 private fun Line(icon: ImageVector, title: String, detail: String, trailing: @Composable () -> Unit = { Icon(Icons.Default.ChevronRight, null, tint = Colors.muted) }, onClick: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Colors.soft, modifier = Modifier.size(22.dp))
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Colors.raised), Alignment.Center) { Icon(icon, null, tint = Colors.soft, modifier = Modifier.size(22.dp)) }
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text(detail, color = Colors.muted, fontSize = 13.sp)
         }
         trailing()
     }
+}
+
+@Composable
+private fun Key(text: String) =
+    Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Colors.raised).padding(horizontal = 12.dp, vertical = 6.dp))
+
+/** What is chosen now, with the arrow that opens the choices. */
+@Composable
+private fun Value(text: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(text, color = Colors.soft, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 6.dp))
+    Icon(Icons.Default.ChevronRight, null, tint = Colors.muted)
 }
 
 @Composable

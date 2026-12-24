@@ -106,6 +106,20 @@ class HomeTaste(private val cloud: CloudClient = CloudClient.shared, private val
     }
 
     companion object {
+        /** Songs played again and again, liked songs, and ones not heard for a while. No searches needed. */
+        fun ownMixes(plays: List<HeardSong>, liked: List<Song>, now: Instant): List<Mix> {
+            fun mix(title: String, subtitle: String, songs: List<Song>) =
+                Mix(title, subtitle, emptyList(), songs).takeIf { songs.size >= 5 }
+            val heard = plays.filter { it.listened_ms >= 30_000 && MusicFilter.isMusic(it.title) }.groupBy { it.song_id }.values
+            val repeat = heard.filter { it.size >= 2 }.sortedByDescending { it.size }.take(30).map { it.first().song }
+            val old = heard.filter { p -> p.all { Duration.between(it.at, now).toDays() >= 14 } }.sortedByDescending { it.size }.take(30).map { it.first().song }
+            return listOfNotNull(
+                mix("On repeat", "The songs you play the most", repeat),
+                mix("Your favourites", "Songs you liked, shuffled", liked.shuffled()),
+                mix("Play it again", "Songs you haven't heard for a while", old)
+            ).take(2)
+        }
+
         /** Minutes heard, with the last two weeks counting double, plus points for likes. */
         fun favouriteArtists(plays: List<HeardSong>, liked: List<Song>, now: Instant): List<String> {
             val scores = HashMap<String, Double>()

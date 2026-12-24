@@ -18,6 +18,14 @@ class ListeningRepository(private val cloud: CloudClient = CloudClient.shared, p
         return if (monthly) ListeningStats.withAccountTotals(summary, accountTotals()) else summary
     }
 
+    /** The year's Recap. The server makes it once and keeps it, so every device shows the same numbers. */
+    suspend fun recap(year: Int): ListeningSummary {
+        ListeningTracker.upload()
+        val dto = cloud.json.decodeFromJsonElement(CloudSummary.serializer(), cloud.get("/v1/recap?year=$year"))
+        val summary = dto.toSummary(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31), monthly = true)
+        return if (dto.final) summary else ListeningStats.withAccountTotals(summary, accountTotals())
+    }
+
     /** Every date with music on it. */
     suspend fun listenedDays(): Set<LocalDate> =
         ask(LocalDate.of(1970, 1, 1), LocalDate.now()).days.filter { it.plays > 0 }.mapTo(HashSet()) { LocalDate.parse(it.day) }
@@ -63,7 +71,11 @@ internal data class CloudSummary(
     val busiest_day: CloudBusiest? = null,
     val first_song: CloudFirst? = null,
     val top_five_artist_share: Int = 0,
-    val discovery_share: Int = 0
+    val discovery_share: Int = 0,
+    /** Recap only: some listening is older than the song list. */
+    val older: Boolean = false,
+    /** Recap only: these numbers don't change any more. */
+    val final: Boolean = false
 ) {
     fun toSummary(from: LocalDate, to: LocalDate, monthly: Boolean): ListeningSummary {
         fun part(s: String?) = when (s) {
@@ -73,6 +85,9 @@ internal data class CloudSummary(
         val perDay = days.associate { it.day to it.minutes }
         val buckets = if (monthly) (0 until 12).map { months.getOrElse(it) { 0 } }
             else generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(to) }.map { perDay[it.toString()] ?: 0 }.toList()
+        val first = first_song?.let { f ->
+            Play(f.song_id, f.title, f.artist, f.cover_url, 0, f.at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0)
+        }
         return ListeningSummary(
             from = from, to = to, minutes = minutes, plays = plays, uniqueSongs = unique_songs, uniqueArtists = unique_artists,
             activeDays = active_days, longestStreak = longest_streak,
@@ -83,11 +98,10 @@ internal data class CloudSummary(
             dayPartShare = DayPart.values().associateWith { p -> day_part_share[p.name.lowercase()] ?: 0 },
             busiestDay = busiest_day?.let { runCatching { LocalDate.parse(it.day) }.getOrNull() },
             busiestDayMinutes = busiest_day?.minutes ?: 0,
-            firstPlay = first_song?.let { f ->
-                Play(f.song_id, f.title, f.artist, f.cover_url, 0, f.at?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() } ?: 0)
-            },
+            firstPlay = first,
             topFiveArtistShare = top_five_artist_share,
-            discoveryShare = discovery_share
+            discoveryShare = discovery_share,
+            older = if (older) OlderListening(ListeningStats.songsFrom(first)) else null
         )
     }
 }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object RadioBrowserApi {
@@ -26,6 +27,18 @@ object RadioBrowserApi {
     /** The Windows player handles MP3 streams, not AAC or HLS ones. */
     private fun playable(station: JsonObject) =
         station["codec"]?.jsonPrimitive?.contentOrNull.equals("MP3", ignoreCase = true) && station["hls"]?.jsonPrimitive?.intOrNull != 1
+
+    /** "United Kingdom", not "The United Kingdom Of Great Britain And Northern Ireland". */
+    private fun shortName(code: String?): String? = code?.takeIf { it.length == 2 }
+        ?.let { c -> runCatching { Locale.Builder().setRegion(c).build().getDisplayCountry(Locale.ENGLISH) }.getOrNull() }
+        ?.takeIf { it.isNotBlank() && !it.equals(code, true) }
+
+    private fun country(station: JsonObject): String? =
+        shortName(station["countrycode"]?.jsonPrimitive?.contentOrNull) ?: station["country"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
+
+    /** Some stations start their name with # or ! to be listed first. */
+    private fun name(station: JsonObject): String =
+        station["name"]?.jsonPrimitive?.contentOrNull?.trim { it.isWhitespace() || it in "#!*_-" }?.ifBlank { null } ?: "Unknown station"
 
     suspend fun getTopGlobalStations(limit: Int = 10): List<Song> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -48,8 +61,8 @@ object RadioBrowserApi {
                         stations.add(
                             Song(
                                 id = obj["stationuuid"]?.jsonPrimitive?.content ?: streamUrl,
-                                title = obj["name"]?.jsonPrimitive?.content?.trim() ?: "Unknown Station",
-                                artist = obj["country"]?.jsonPrimitive?.content ?: "Global",
+                                title = name(obj),
+                                artist = country(obj) ?: "Global",
                                 thumbnail = obj["favicon"]?.jsonPrimitive?.content ?: "",
                                 duration = "LIVE",
                                 streamUrl = streamUrl
@@ -78,8 +91,8 @@ object RadioBrowserApi {
                 val countries = mutableListOf<com.watermelon.music.domain.model.Country>()
                 for (item in jsonArray) {
                     val obj = item.jsonObject
-                    val name = obj["name"]?.jsonPrimitive?.content ?: ""
                     val isoCode = obj["iso_3166_1"]?.jsonPrimitive?.content ?: ""
+                    val name = shortName(isoCode) ?: obj["name"]?.jsonPrimitive?.content ?: ""
                     if (name.isNotBlank() && isoCode.isNotBlank()) {
                         countries.add(com.watermelon.music.domain.model.Country(name, isoCode))
                     }
@@ -136,8 +149,8 @@ object RadioBrowserApi {
                         stations.add(
                             Song(
                                 id = obj["stationuuid"]?.jsonPrimitive?.content ?: streamUrl,
-                                title = obj["name"]?.jsonPrimitive?.content?.trim() ?: "Unknown Station",
-                                artist = obj["country"]?.jsonPrimitive?.content ?: "Live Radio",
+                                title = name(obj),
+                                artist = country(obj) ?: "Live radio",
                                 thumbnail = obj["favicon"]?.jsonPrimitive?.content ?: "",
                                 duration = "LIVE",
                                 streamUrl = streamUrl

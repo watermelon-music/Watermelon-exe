@@ -60,7 +60,7 @@ fun RecapScreen(onClose: () -> Unit) {
     val summary by produceState<ListeningSummary?>(null, attempt) {
         problem = null
         try {
-            value = ListeningRepository().summary(LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31), monthly = true)
+            value = ListeningRepository().recap(year)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -459,9 +459,9 @@ private fun NotEnough(year: Int, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Image(painterResource("watermelon_icon.png"), null, Modifier.size(96.dp).clip(CircleShape).background(Color.White))
             Spacer(Modifier.height(20.dp))
-            Big("Your $year Recap is warming up", 32, TextAlign.Center)
+            Big("No $year Recap this time", 32, TextAlign.Center)
             Spacer(Modifier.height(10.dp))
-            Small("Play a few more songs and come back. Your Recap is built from what you listen to.", TextAlign.Center)
+            Small("There wasn't enough music to make one. Keep listening, and your next Recap opens on 15 December.", TextAlign.Center)
             Spacer(Modifier.height(24.dp))
             Button(onClick = onClose, colors = ButtonDefaults.buttonColors(backgroundColor = Color.White, contentColor = Color.Black)) { Text("Close") }
         }
