@@ -51,6 +51,8 @@ dependencies {
     
     // JSON
     implementation("org.json:json:20231013")
+
+    testImplementation(kotlin("test-junit"))
 }
 
 compose.desktop {

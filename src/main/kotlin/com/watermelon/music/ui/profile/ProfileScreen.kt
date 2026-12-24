@@ -59,7 +59,7 @@ fun ProfileScreen(navController: NavController) {
             email = authRepository.getCurrentUserEmail()
             val uid = authRepository.getCurrentUserId()
             if (uid != null) {
-                profile = authRepository.fetchProfile(uid)
+                profile = authRepository.fetchProfile()
                 if (profile == null) loadError = "Could not load profile (uid=$uid)"
             } else {
                 loadError = "Not logged in"
@@ -74,7 +74,7 @@ fun ProfileScreen(navController: NavController) {
         scope.launch {
             try {
                 val uid = authRepository.getCurrentUserId()
-                if (uid != null) profile = authRepository.fetchProfile(uid)
+                if (uid != null) profile = authRepository.fetchProfile()
             } catch (_: Exception) {}
         }
     }
@@ -164,7 +164,7 @@ fun ProfileScreen(navController: NavController) {
                 Spacer(Modifier.height(8.dp))
                 Text(loadError ?: "", color = Color.Gray, fontSize = 12.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = { scope.launch { isLoading = true; email = authRepository.getCurrentUserEmail(); val uid = authRepository.getCurrentUserId(); if (uid != null) profile = authRepository.fetchProfile(uid); isLoading = false } },
+                Button(onClick = { scope.launch { isLoading = true; email = authRepository.getCurrentUserEmail(); val uid = authRepository.getCurrentUserId(); if (uid != null) profile = authRepository.fetchProfile(); isLoading = false } },
                     colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFFDC2626))) {
                     Text("Retry", color = Color.White)
                 }
@@ -349,7 +349,7 @@ fun ProfileScreen(navController: NavController) {
                             Button(onClick = {
                                 isProcessing = true; authError = null
                                 scope.launch {
-                                    val result = authRepository.updateProfile(editDisplayName.trim(), editUsername.trim(), "", editAvatarUrl.trim())
+                                    val result = authRepository.updateProfile(editDisplayName.trim(), editUsername.trim(), editAvatarUrl.trim())
                                     isProcessing = false
                                     if (result.isSuccess) { showEditDialog = false; reloadProfile() }
                                     else authError = result.exceptionOrNull()?.message ?: "Failed to save"

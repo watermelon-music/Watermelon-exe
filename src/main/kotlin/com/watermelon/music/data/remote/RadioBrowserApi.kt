@@ -23,9 +23,13 @@ object RadioBrowserApi {
     // Radio Browser public endpoints usually have multiple mirrors, de1 is generally stable.
     private const val BASE_URL = "https://de1.api.radio-browser.info/json"
 
+    /** The Windows player handles MP3 streams, not AAC or HLS ones. */
+    private fun playable(station: JsonObject) =
+        station["codec"]?.jsonPrimitive?.contentOrNull.equals("MP3", ignoreCase = true) && station["hls"]?.jsonPrimitive?.intOrNull != 1
+
     suspend fun getTopGlobalStations(limit: Int = 10): List<Song> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url("$BASE_URL/stations/topvote?limit=$limit")
+            .url("$BASE_URL/stations/topvote?limit=${limit * 3}")
             .build()
         try {
             client.newCall(request).execute().use { response ->
@@ -36,6 +40,7 @@ object RadioBrowserApi {
                 val stations = mutableListOf<Song>()
                 for (item in jsonArray) {
                     val obj = item.jsonObject
+                    if (!playable(obj)) continue
                     var streamUrl = obj["url_resolved"]?.jsonPrimitive?.content ?: ""
                     if (streamUrl.isBlank()) streamUrl = obj["url"]?.jsonPrimitive?.content ?: ""
                     
@@ -52,7 +57,7 @@ object RadioBrowserApi {
                         )
                     }
                 }
-                stations
+                stations.take(limit)
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -90,17 +95,17 @@ object RadioBrowserApi {
     suspend fun getStationsByCountryCode(countryCode: String, limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
         val encodedCode = java.net.URLEncoder.encode(countryCode, "UTF-8")
         val request = Request.Builder()
-            .url("$BASE_URL/stations/bycountrycodeexact/$encodedCode?limit=$limit&order=votes&reverse=true")
+            .url("$BASE_URL/stations/bycountrycodeexact/$encodedCode?limit=${limit * 3}&order=votes&reverse=true")
             .build()
-        executeStationRequest(request)
+        executeStationRequest(request).take(limit)
     }
 
     suspend fun getStationsByTag(tag: String, limit: Int = 10): List<Song> = withContext(Dispatchers.IO) {
         val encodedTag = java.net.URLEncoder.encode(tag, "UTF-8")
         val request = Request.Builder()
-            .url("$BASE_URL/stations/bytag/$encodedTag?limit=$limit&order=votes&reverse=true")
+            .url("$BASE_URL/stations/bytag/$encodedTag?limit=${limit * 3}&order=votes&reverse=true")
             .build()
-        executeStationRequest(request)
+        executeStationRequest(request).take(limit)
     }
 
     private fun executeStationRequest(request: Request): List<Song> {
@@ -113,6 +118,7 @@ object RadioBrowserApi {
                 val stations = mutableListOf<Song>()
                 for (item in jsonArray) {
                     val obj = item.jsonObject
+                    if (!playable(obj)) continue
                     var streamUrl = obj["url_resolved"]?.jsonPrimitive?.content ?: ""
                     if (streamUrl.isBlank()) streamUrl = obj["url"]?.jsonPrimitive?.content ?: ""
                     

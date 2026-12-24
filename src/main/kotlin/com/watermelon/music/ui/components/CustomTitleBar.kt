@@ -55,7 +55,7 @@ fun WindowScope.CustomTitleBar(
                 val email = authRepository.getCurrentUserEmail()
                 val uid = authRepository.getCurrentUserId()
                 if (uid != null) {
-                    val p = authRepository.fetchProfile(uid)
+                    val p = runCatching { authRepository.fetchProfile() }.getOrNull()
                     val baseUsername = p?.username?.takeIf { it.isNotBlank() } ?: email?.substringBefore("@") ?: "Guest"
                     displayName = p?.display_name?.takeIf { it.isNotBlank() } ?: baseUsername.replaceFirstChar { it.uppercase() }
                     avatarUrl = p?.avatar_url?.takeIf { it.isNotBlank() } ?: "https://api.dicebear.com/9.x/thumbs/png?seed=$baseUsername&size=150"

@@ -3,10 +3,10 @@ package com.watermelon.music.data
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.gotrue.SessionStatus
 import io.github.jan.supabase.gotrue.providers.builtin.Email
-import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
@@ -16,6 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 class AuthRepository {
     private val client = SupabaseModule.client
+    private val cloud = com.watermelon.music.data.cloud.CloudClient.shared
 
     suspend fun signIn(emailParam: String, passwordParam: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
@@ -123,298 +124,20 @@ class AuthRepository {
         val liked_songs_count: Int? = 0
     )
 
-    suspend fun fetchProfile(userId: String): ProfileRow? = withContext(Dispatchers.IO) {
-        runCatching {
-            var profile: ProfileRow? = null
-            for (i in 0..5) {
-                profile = client.postgrest.from("profiles")
-                    .select {
-                        filter { eq("id", userId) }
-                    }
-                    .decodeSingleOrNull<ProfileRow>()
-                if (profile != null) break
-                kotlinx.coroutines.delay(1000)
-            }
-            if (profile == null) {
-                // If it STILL doesn't exist, try to create it manually from Auth session
-                val session = client.auth.currentSessionOrNull()
-                if (session != null && session.user?.id == userId) {
-                    val user = session.user
-                    val email = user?.email ?: ""
-                    val username = user?.userMetadata?.get("username")?.let { 
-                        if (it is kotlinx.serialization.json.JsonPrimitive) it.content else "User" 
-                    } ?: "User"
-                    
-                    val newProfile = ProfileRow(
-                        id = userId,
-                        email = email,
-                        username = username,
-                        display_name = username,
-                        plan = "FREE"
-                    )
-                    try {
-                        client.postgrest.from("profiles").upsert(newProfile)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                    // Always return the fallback profile even if upsert fails
-                    profile = newProfile
-                }
-            }
-            profile
-        }.getOrNull()
+    /** The signed-in user's profile from Cloudflare. Throws when it can't be loaded. */
+    suspend fun fetchProfile(): ProfileRow {
+        val row = cloud.json.decodeFromJsonElement(ProfileRow.serializer(), cloud.get("/v1/profile"))
+        return row.copy(is_premium = GamificationEngine.isPremium(row.plan))
     }
 
-    @Serializable
-    data class HistoryRowSelect(
-        val id: String
-    )
-
-    @Serializable
-    data class PlaylistRow(
-        val id: String,
-        val user_id: String,
-        val name: String,
-        val description: String? = null,
-        val cover_url: String? = null,
-        val share_code: String? = null,
-        val is_public: Boolean = false
-    )
-
-    @Serializable
-    data class PlaylistSongRow(
-        val id: String? = null,
-        val playlist_id: String,
-        val song_id: String,
-        val title: String,
-        val artist: String? = null,
-        val cover_url: String? = null,
-        val audio_url: String? = null,
-        val position: Int = 0
-    )
-
-    @Serializable
-    data class FavoriteRow(
-        val user_id: String,
-        val song_id: String,
-        val title: String,
-        val artist: String? = null,
-        val cover_url: String? = null,
-        val audio_url: String? = null
-        // NOTE: No 'duration' field - must match Android's FavoriteRow exactly
-    )
-
-    @Serializable
-    data class RadioFavoriteRow(
-        val user_id: String,
-        val station_uuid: String,
-        val name: String,
-        val url: String? = null,
-        val favicon: String? = null,
-        val country: String? = null,
-        val tags: String? = null
-    )
-
-    suspend fun getSongsPlayedCount(userId: String): Int = withContext(Dispatchers.IO) {
-        runCatching {
-            val list = client.postgrest.from("listening_history")
-                .select(columns = io.github.jan.supabase.postgrest.query.Columns.list("id")) {
-                    filter { eq("user_id", userId) }
-                }
-                .decodeList<HistoryRowSelect>()
-            list.size
-        }.getOrDefault(0)
-    }
-
-    @Serializable
-    data class HistoryRow(
-        val user_id: String,
-        val song_id: String,
-        val title: String,
-        val artist: String,
-        val cover_url: String? = null,
-        val audio_url: String? = null,
-        val duration_ms: Long = 0,
-        val played_at: String
-    )
-
-    suspend fun recordRecentlyPlayed(song: com.watermelon.music.domain.model.Song, durationMs: Long = 10000L): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val uid = getCurrentUserId() ?: return@runCatching
-            val row = HistoryRow(
-                user_id = uid,
-                song_id = song.id,
-                title = song.title,
-                artist = song.artist,
-                cover_url = song.thumbnail,
-                audio_url = song.streamUrl,
-                duration_ms = durationMs,
-                played_at = java.time.Instant.now().toString()
-            )
-            client.postgrest.from("listening_history").insert(row)
-        }
-    }
-
-    suspend fun updateProfile(displayNameParam: String, usernameParam: String, phoneParam: String, avatarUrlParam: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            // Update auth phone
-            client.auth.modifyUser {
-                phone = phoneParam.takeIf { it.isNotBlank() }
-            }
-            // Update profiles table
-            val uid = client.auth.currentUserOrNull()?.id ?: throw IllegalStateException("Not logged in")
-            client.postgrest.from("profiles").update({
-                set("display_name", displayNameParam)
-                set("username", usernameParam)
-                set("avatar_url", avatarUrlParam)
-            }) {
-                filter { eq("id", uid) }
-            }
-            Unit
-        }
-    }
-
-    suspend fun fetchPlaylists(): List<PlaylistRow> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext emptyList()
-        runCatching {
-            client.postgrest.from("playlists")
-                .select { filter { eq("user_id", uid) } }
-                .decodeList<PlaylistRow>()
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun fetchPlaylistSongs(playlistId: String): List<PlaylistSongRow> = withContext(Dispatchers.IO) {
-        runCatching {
-            client.postgrest.from("playlist_songs")
-                .select { filter { eq("playlist_id", playlistId) } }
-                .decodeList<PlaylistSongRow>()
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun fetchFavorites(): List<FavoriteRow> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext emptyList()
-        fetchFavoritesForUser(uid)
-    }
-
-    suspend fun fetchFavoritesForUser(uid: String): List<FavoriteRow> = withContext(Dispatchers.IO) {
-        runCatching {
-            client.postgrest.from("favorites")
-                .select { filter { eq("user_id", uid) } }
-                .decodeList<FavoriteRow>()
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun addFavorite(song: com.watermelon.music.domain.model.Song): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext Result.failure(Exception("Not logged in"))
-        runCatching {
-            // Use upsert exactly like Android - handles duplicates automatically
-            client.postgrest.from("favorites").upsert(
-                FavoriteRow(
-                    user_id = uid,
-                    song_id = song.id,
-                    title = song.title,
-                    artist = song.artist,
-                    cover_url = song.thumbnail,
-                    audio_url = song.streamUrl
-                )
-            )
-            Unit
-        }.onFailure { e ->
-            try {
-                java.io.File(System.getProperty("user.home"), ".watermelon_sync_error.log")
-                    .appendText("addFavorite ERROR: ${e.message}\n${e.stackTraceToString()}\n\n")
-            } catch (ex: Exception) {}
-            println("addFavorite ERROR: ${e.message}")
-            e.printStackTrace()
-        }
-    }
-
-    suspend fun removeFavorite(songId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext Result.failure(Exception("Not logged in"))
-        removeFavoriteForUser(uid, songId)
-    }
-
-    suspend fun removeFavoriteForUser(uid: String, songId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            client.postgrest.from("favorites").delete {
-                filter {
-                    eq("user_id", uid)
-                    eq("song_id", songId)
-                }
-            }
-            Unit
-        }.onFailure { e ->
-            try {
-                java.io.File(System.getProperty("user.home"), ".watermelon_sync_error.log").appendText("addFavorite ERROR: ${e.message}\n${e.stackTraceToString()}\n\n")
-            } catch (ex: Exception) {}
-            println("dY?% removeFavorite ERROR: ${e.message}")
-            e.printStackTrace()
-        }
-    }
-
-    suspend fun fetchFavoriteRadios(): List<RadioFavoriteRow> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext emptyList()
-        fetchFavoriteRadiosForUser(uid)
-    }
-
-    suspend fun fetchFavoriteRadiosForUser(uid: String): List<RadioFavoriteRow> = withContext(Dispatchers.IO) {
-        runCatching {
-            client.postgrest.from("radio_favorites")
-                .select { filter { eq("user_id", uid) } }
-                .decodeList<RadioFavoriteRow>()
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun addFavoriteRadio(song: com.watermelon.music.domain.model.Song): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext Result.failure(Exception("Not logged in"))
-        runCatching {
-            // Use upsert exactly like Android - handles duplicates automatically
-            client.postgrest.from("radio_favorites").upsert(
-                RadioFavoriteRow(
-                    user_id = uid,
-                    station_uuid = song.id,
-                    name = song.title,
-                    url = song.streamUrl,
-                    favicon = song.thumbnail
-                )
-            )
-            Unit
-        }.onFailure { e ->
-            try {
-                java.io.File(System.getProperty("user.home"), ".watermelon_sync_error.log")
-                    .appendText("addFavoriteRadio ERROR: ${e.message}\n${e.stackTraceToString()}\n\n")
-            } catch (ex: Exception) {}
-            println("addFavoriteRadio ERROR: ${e.message}")
-            e.printStackTrace()
-        }
-    }
-
-    suspend fun removeFavoriteRadio(stationId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext Result.failure(Exception("Not logged in"))
-        removeFavoriteRadioForUser(uid, stationId)
-    }
-
-    suspend fun removeFavoriteRadioForUser(uid: String, stationId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            try {
-                client.postgrest.from("radio_favorites").delete {
-                    filter {
-                        eq("user_id", uid)
-                        eq("station_uuid", stationId)
-                    }
-                }
-            } catch (e: Exception) {}
-            
-            try {
-                client.postgrest.from("radio_favorites").delete {
-                    filter {
-                        eq("user_id", uid)
-                        eq("url", stationId)
-                    }
-                }
-            } catch (e: Exception) {}
-            Unit
-        }
+    /** Changes the name, username and (if given) photo address; a refusal says why. */
+    suspend fun updateProfile(displayName: String, username: String, avatarUrl: String): Result<Unit> = runCatching {
+        cloud.patch("/v1/profile", buildJsonObject {
+            put("display_name", displayName)
+            put("username", username)
+            if (avatarUrl.startsWith("https://")) put("avatar_url", avatarUrl)
+        })
+        Unit
     }
 
     private val broadcastsFile = java.io.File(System.getProperty("user.home"), ".watermelon/broadcast_favorites.json")
@@ -441,78 +164,6 @@ class AuthRepository {
             broadcastsFile.writeText(json.encodeToString(kotlinx.serialization.builtins.ListSerializer(com.watermelon.music.domain.model.Song.serializer()), broadcasts))
         } catch (e: Exception) {
             e.printStackTrace()
-        }
-    }
-
-    suspend fun addSongToPlaylist(playlistId: String, song: com.watermelon.music.domain.model.Song): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val existing = client.postgrest.from("playlist_songs")
-                .select { filter { eq("playlist_id", playlistId); eq("song_id", song.id) } }
-                .decodeList<PlaylistSongRow>()
-            if (existing.isNotEmpty()) return@runCatching Unit
-
-            val count = client.postgrest.from("playlist_songs")
-                .select { filter { eq("playlist_id", playlistId) } }
-                .decodeList<PlaylistSongRow>().size
-
-            client.postgrest.from("playlist_songs").insert(
-                PlaylistSongRow(
-                    id = java.util.UUID.randomUUID().toString(),
-                    playlist_id = playlistId,
-                    song_id = song.id,
-                    title = song.title,
-                    artist = song.artist,
-                    cover_url = song.thumbnail,
-                    audio_url = song.streamUrl,
-                    position = count
-                )
-            )
-            Unit
-        }
-    }
-
-    suspend fun createPlaylist(name: String): Result<String> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext Result.failure(Exception("Not logged in"))
-        runCatching {
-            val newId = java.util.UUID.randomUUID().toString()
-            client.postgrest.from("playlists").insert(
-                PlaylistRow(
-                    id = newId,
-                    user_id = uid,
-                    name = name
-                )
-            )
-            newId
-        }
-    }
-
-    suspend fun deletePlaylist(playlistId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val uid = getCurrentUserId() ?: return@withContext Result.failure(Exception("Not logged in"))
-        runCatching {
-            // First delete songs in the playlist
-            client.postgrest.from("playlist_songs").delete {
-                filter { eq("playlist_id", playlistId) }
-            }
-            // Then delete the playlist itself
-            client.postgrest.from("playlists").delete {
-                filter {
-                    eq("id", playlistId)
-                    eq("user_id", uid)
-                }
-            }
-            Unit
-        }
-    }
-
-    suspend fun removeSongFromPlaylist(playlistId: String, songId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            client.postgrest.from("playlist_songs").delete {
-                filter {
-                    eq("playlist_id", playlistId)
-                    eq("song_id", songId)
-                }
-            }
-            Unit
         }
     }
 
@@ -563,8 +214,9 @@ class AuthRepository {
         }
     }
 
+    /** Waits for the saved login to be read from disk, then says whether there is one. */
     suspend fun checkSession(): Boolean {
-        // Very basic session check for now
+        client.auth.sessionStatus.first { it !is SessionStatus.LoadingFromStorage }
         return client.auth.currentSessionOrNull() != null
     }
 }

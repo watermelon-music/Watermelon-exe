@@ -60,9 +60,9 @@ class PlayerViewModel {
     val isLooping: StateFlow<Boolean> = _isLooping.asStateFlow()
 
     private var currentIndex = -1
+    private var loading: kotlinx.coroutines.Job? = null
     private var shuffledIndices: List<Int> = emptyList()
     
-    private var recordPlayJob: kotlinx.coroutines.Job? = null
 
     init {
         AudioPlayer.onSongEnd = {
@@ -89,31 +89,11 @@ class PlayerViewModel {
         }
         currentIndex = queue.indexOf(song)
         
-        recordPlayJob?.cancel()
         
-        scope.launch {
+        // Only the newest choice may start playing.
+        loading?.cancel()
+        loading = scope.launch {
             _isLoading.value = true
-            // Record play history in Supabase every 10 seconds of playback
-            recordPlayJob = launch {
-                var lastDatabaseUpdatePositionMs = 0L
-                currentPositionMs.collect { pos ->
-                    val elapsed = pos - lastDatabaseUpdatePositionMs
-                    if (elapsed >= 10000L) {
-                        lastDatabaseUpdatePositionMs = pos
-                        try {
-                            withContext(Dispatchers.IO) {
-                                com.watermelon.music.data.AuthRepository().recordRecentlyPlayed(song, 10000L)
-                            }
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    } else if (elapsed < 0L) {
-                        // User seeked backwards, reset tracker
-                        lastDatabaseUpdatePositionMs = pos
-                    }
-                }
-            }
-            
             // Fetch recommendations asynchronously
             launch(Dispatchers.IO) {
                 try {
@@ -174,7 +154,9 @@ class PlayerViewModel {
             }
             
             val audioUrl = try {
-                com.watermelon.music.data.remote.youtube.LocalAudioExtractor.extractAudioUrl(song.id)
+                com.watermelon.music.data.remote.youtube.LocalAudioExtractor.extractAudioUrl(youtubeId(song))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 null
@@ -184,9 +166,21 @@ class PlayerViewModel {
             
             if (audioUrl != null) {
                 AudioPlayer.play(song, audioUrl)
+                com.watermelon.music.data.listening.ListeningTracker.track(song)
             }
         }
     }
+
+    /** Songs imported from Spotify have no YouTube id: find them by name, like the phone does. */
+    private suspend fun youtubeId(song: Song): String {
+        if (!song.id.startsWith("sp_")) return song.id
+        foundIds[song.id]?.let { return it }
+        val match = withContext(Dispatchers.IO) { repository.search("${song.title} ${song.artist}") }.firstOrNull()
+            ?: throw IllegalStateException("No match found for ${song.title}")
+        foundIds[song.id] = match.id
+        return match.id
+    }
+    private val foundIds = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     fun playRadio(station: Song, queue: List<Song> = emptyList(), isBroadcast: Boolean = false) {
         _currentType.value = if (isBroadcast) "broadcast" else "radio"
@@ -198,33 +192,14 @@ class PlayerViewModel {
         }
         currentIndex = queue.indexOf(station)
         
-        recordPlayJob?.cancel()
         
-        scope.launch {
+        // Only the newest choice may start playing.
+        loading?.cancel()
+        loading = scope.launch {
             _isLoading.value = true
             
-            // Record play history in Supabase every 10 seconds of playback
-            recordPlayJob = launch {
-                var lastDatabaseUpdatePositionMs = 0L
-                currentPositionMs.collect { pos ->
-                    val elapsed = pos - lastDatabaseUpdatePositionMs
-                    if (elapsed >= 10000L) {
-                        lastDatabaseUpdatePositionMs = pos
-                        try {
-                            withContext(Dispatchers.IO) {
-                                com.watermelon.music.data.AuthRepository().recordRecentlyPlayed(station, elapsed)
-                            }
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    } else if (elapsed < 0L) {
-                        // User seeked backwards, reset tracker
-                        lastDatabaseUpdatePositionMs = pos
-                    }
-                }
-            }
-            
-            val audioUrl = station.id
+            val audioUrl = station.streamUrl?.takeIf { it.isNotBlank() } ?: station.id
+            com.watermelon.music.data.listening.ListeningTracker.stop()
             _isLoading.value = false
             AudioPlayer.play(station, audioUrl)
         }

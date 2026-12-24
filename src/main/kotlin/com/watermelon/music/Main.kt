@@ -200,6 +200,7 @@ fun main() = application {
         
         val authRepository = remember { com.watermelon.music.data.AuthRepository() }
         androidx.compose.runtime.LaunchedEffect(Unit) {
+            com.watermelon.music.data.listening.ListeningTracker.startUploads()
             if (authRepository.checkSession()) {
                 navController.navigate(Screen.Home)
             } else {

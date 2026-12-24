@@ -2,8 +2,9 @@ package com.watermelon.music.data.remote.youtube
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
@@ -22,7 +23,12 @@ object LocalAudioExtractor {
         }
     }
 
+    private const val ATTEMPTS = 4
+    private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
+
+    /** Downloads the song and returns the address of the file, or null when YouTube keeps refusing. */
     suspend fun extractAudioUrl(videoId: String): String? = withContext(Dispatchers.IO) {
+        if (!VIDEO_ID.matches(videoId)) return@withContext null // it becomes part of a file name
         try {
             val tmpDir = System.getProperty("java.io.tmpdir")
             val targetFile = java.io.File(tmpDir, "watermelon_$videoId.m4a")
@@ -47,31 +53,20 @@ object LocalAudioExtractor {
             }
             
             val url = "https://www.youtube.com/watch?v=$videoId"
-            // Use yt-dlp to completely download the M4A file
-            val processBuilder = ProcessBuilder(
-                "yt-dlp",
-                "-f",
-                "bestaudio[ext=m4a]",
-                "-o",
-                targetFile.absolutePath,
-                "--no-update",
-                "--no-warnings",
-                url
-            )
-            
-            val process = processBuilder.start()
-            // We must read output or it hangs on Windows
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                println("yt-dlp: $line")
+            // YouTube refuses some downloads at random (403); asking again usually works.
+            for (attempt in 1..ATTEMPTS) {
+                ensureActive()
+                val process = ProcessBuilder(
+                    "yt-dlp", "-f", "bestaudio[ext=m4a]", "-o", targetFile.absolutePath,
+                    "--no-update", "--no-warnings", "--no-progress", "--force-overwrites", url
+                ).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText() // must be read, or it hangs on Windows
+                if (process.waitFor() == 0 && targetFile.length() > 0) return@withContext targetFile.toURI().toString()
+                println("yt-dlp attempt $attempt failed: ${output.lines().lastOrNull { it.contains("ERROR") } ?: output.takeLast(200)}")
+                if (attempt < ATTEMPTS) delay(700L * attempt)
             }
-            process.waitFor()
-            
-            if (targetFile.exists() && targetFile.length() > 0) {
-                println("🍉 yt-dlp Download Success: ${targetFile.absolutePath}")
-                return@withContext targetFile.toURI().toString()
-            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             println("🍉 yt-dlp Download Failed: ${e.message}")
             e.printStackTrace()
