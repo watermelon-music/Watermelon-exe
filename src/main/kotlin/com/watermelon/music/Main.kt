@@ -67,9 +67,7 @@ fun App(
                 EmptyNote(Icons.Default.Build, "Watermelon is being updated", "We'll be back soon. Your songs, playlists and downloads are safe.", Modifier.align(Alignment.Center)) {
                     ActionButton("Try again") { home.checkNews() }
                 }
-                return@Box
-            }
-            Column(Modifier.fillMaxSize()) {
+            } else Column(Modifier.fillMaxSize()) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (fullScreen) FullScreenPlayerScreen(player) { fullScreen = false }
                     else {
@@ -83,7 +81,7 @@ fun App(
                     onFullScreen = { fullScreen = !fullScreen }, onArtist = { nav.navigate(Screen.Artist(it.artist)) }
                 )
             }
-            AppOverlays(player, nav)
+            if (!home.maintenance || nav.currentScreen.isAuth) AppOverlays(player, nav)
         }
     }
 }
