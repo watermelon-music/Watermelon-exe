@@ -32,6 +32,7 @@ fun RightPanel(player: PlayerViewModel, onClose: () -> Unit) {
     val queue by player.currentQueue.collectAsState()
     val index by player.currentIndex.collectAsState()
     val recommended by player.recommendedSongs.collectAsState()
+    val reasons by player.reasons.collectAsState()
     val type by player.currentType.collectAsState()
     val settings by AppSettings.data.collectAsState()
     var showRecommended by remember { mutableStateOf(false) }
@@ -55,11 +56,11 @@ fun RightPanel(player: PlayerViewModel, onClose: () -> Unit) {
         LaunchedEffect(index) { if (!showRecommended && index >= 0) list.animateScrollToItem(if (index > 0) index + 1 else 0) }
         if (showRecommended && type == "song") {
             if (recommended.isEmpty()) Text("Finding songs that fit…", color = Colors.muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
-            LazyColumn { itemsIndexed(recommended, key = { _, s -> s.id }) { _, s -> Small(s, false, { player.playSong(s, listOf(s)) }) } }
+            LazyColumn { itemsIndexed(recommended, key = { _, s -> s.id }) { _, s -> Small(s, false, { player.playSong(s, listOf(s)) }, reason = reasons[s.id]) } }
         } else LazyColumn(state = list) {
             fun songs(range: IntRange) = itemsIndexed(queue.slice(range), key = { _, s -> s.id }) { at, s ->
                 val i = range.first + at
-                Small(s, i == index, { player.playAt(i) }, if (i == index) null else ({ player.removeFromQueue(i) }))
+                Small(s, i == index, { player.playAt(i) }, if (i == index) null else ({ player.removeFromQueue(i) }), reasons[s.id].takeIf { i > index })
             }
             if (index in queue.indices) {
                 if (index > 0) { item(key = "played") { Label("Already played") }; songs(0 until index) }
@@ -88,7 +89,7 @@ fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) = Switch(
 )
 
 @Composable
-private fun Small(s: Song, playing: Boolean, onPlay: () -> Unit, onRemove: (() -> Unit)? = null) {
+private fun Small(s: Song, playing: Boolean, onPlay: () -> Unit, onRemove: (() -> Unit)? = null, reason: String? = null) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (playing) Colors.raised else Color.Transparent)
             .songClicks({ AppUi.menuFor = s }, onPlay).padding(6.dp),
@@ -99,6 +100,7 @@ private fun Small(s: Song, playing: Boolean, onPlay: () -> Unit, onRemove: (() -
         Column(Modifier.weight(1f)) {
             Text(s.title, color = if (playing) Colors.soft else Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(s.artist, color = Colors.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!reason.isNullOrBlank()) Text(reason, color = Colors.soft, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onRemove != null) IconAction(Icons.Default.Close, "Remove from queue", size = 16.dp, onClick = onRemove)
     }

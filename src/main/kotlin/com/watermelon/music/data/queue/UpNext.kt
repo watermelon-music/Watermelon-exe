@@ -4,7 +4,6 @@ import com.watermelon.music.data.LibraryEngine
 import com.watermelon.music.data.audio.VideoIds
 import com.watermelon.music.data.listening.ListeningTracker
 import com.watermelon.music.data.listening.PlayEntry
-import com.watermelon.music.data.listening.PlayLog
 import com.watermelon.music.data.remote.youtube.LocalAudioExtractor
 import com.watermelon.music.data.repository.MusicCatalogRepository
 import com.watermelon.music.data.social.attempt
@@ -21,15 +20,21 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 /** Finds good next songs: YouTube's own suggestions and the artist's songs, ranked by this user's taste. */
 class UpNext(private val catalog: MusicCatalogRepository = MusicCatalogRepository()) {
 
-    suspend fun find(current: Song, exclude: Set<String>, count: Int): List<Song> = coroutineScope {
+    suspend fun find(current: Song, exclude: Set<String>, count: Int): List<Song> = pick(current, exclude, count).map { it.song }
+
+    /** Like [find], with the reason for each song. */
+    suspend fun pick(current: Song, exclude: Set<String>, count: Int): List<UpNextRanker.Pick> = coroutineScope {
         val related = async { withTimeoutOrNull(25_000) { attempt { related(current) }.getOrNull() }.orEmpty() }
         val sameArtist = async { withTimeoutOrNull(25_000) { catalog.search("${current.artist} songs") }.orEmpty() }
+        val together = async { PlayedTogether.with(current).filter { MusicFilter.isMusic(it.title, it.durationMs) } }
         val plays = ListeningTracker.recent()
+        val now = System.currentTimeMillis()
         UpNextRanker.rank(
             current, related.await(), sameArtist.await().filter { MusicFilter.isMusic(it.title, it.durationMs) }, emptyList(),
-            signals(current, plays, LibraryEngine.library.value.likedSongs.map { it.id }.toSet()),
+            signals(current, plays, LibraryEngine.library.value.likedSongs.map { it.id }.toSet(), now),
             // Songs heard lately are left out, so the queue stays fresh.
-            exclude + plays.takeLast(30).map { it.songId }, count
+            exclude + plays.takeLast(30).map { it.songId }, count,
+            playedTogether = together.await()
         )
     }
 
@@ -52,15 +57,10 @@ class UpNext(private val catalog: MusicCatalogRepository = MusicCatalogRepositor
 
     companion object {
         /** What this PC's plays say about the user: songs they move on to, artists they like, songs they skip. */
-        fun signals(current: Song, plays: List<PlayEntry>, liked: Set<String>): UpNextRanker.Signals {
-            val (skipped, heard) = plays.takeLast(300).partition { it.listenedMs < PlayLog.MIN_PLAY_MS }
-            return UpNextRanker.Signals(
-                transitions = heard.zipWithNext().filter { it.first.songId == current.id }.groupingBy { it.second.songId }.eachCount(),
-                likedIds = liked,
-                artistPlays = heard.groupingBy { UpNextRanker.artistKey(it.artist) }.eachCount(),
-                skippedIds = skipped.map { it.songId }.toSet() - heard.map { it.songId }.toSet(),
-                artistSkips = skipped.groupingBy { UpNextRanker.artistKey(it.artist) }.eachCount()
-            )
-        }
+        fun signals(current: Song, plays: List<PlayEntry>, liked: Set<String>, now: Long): UpNextRanker.Signals = TasteSignals.of(
+            current.id,
+            plays.filter { now - it.playedAt < TasteSignals.KEEP_DAYS * 86_400_000L }.map { Heard(it.songId, it.artist, it.listenedMs, it.playedAt) },
+            liked, now
+        )
     }
 }

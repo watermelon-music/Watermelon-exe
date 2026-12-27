@@ -56,6 +56,10 @@ class PlayerViewModel(private val link: com.watermelon.music.data.devices.Device
     private val _recommendedSongs = MutableStateFlow<List<Song>>(emptyList())
     val recommendedSongs: StateFlow<List<Song>> = _recommendedSongs.asStateFlow()
 
+    /** songId → why it was suggested. */
+    private val _reasons = MutableStateFlow<Map<String, String>>(emptyMap())
+    val reasons: StateFlow<Map<String, String>> = _reasons
+
     private val _lyrics = MutableStateFlow(LyricsState())
     val lyrics: StateFlow<LyricsState> = _lyrics.asStateFlow()
 
@@ -248,7 +252,11 @@ class PlayerViewModel(private val link: com.watermelon.music.data.devices.Device
     /** Recommendations for this song; with autoplay on they also continue a queue that is about to end. */
     private suspend fun extendQueue(song: Song) {
         _recommendedSongs.value = emptyList()
-        val found = attempt { upNext.find(song, _currentQueue.value.map { it.id }.toSet(), 12) }.getOrDefault(emptyList())
+        val picks = attempt { upNext.pick(song, _currentQueue.value.map { it.id }.toSet(), 12) }.getOrDefault(emptyList())
+        val found = picks.map { it.song }
+        // Songs still in the queue keep the reason they were added for.
+        val queued = _currentQueue.value.mapTo(HashSet()) { it.id }
+        _reasons.value = _reasons.value.filterKeys { it in queued } + picks.associate { it.song.id to it.reason }
         _recommendedSongs.value = found
         val left = _currentQueue.value.size - 1 - _currentIndex.value
         if (AppSettings.value.autoplay && _repeat.value == RepeatMode.OFF && left < 3) {
